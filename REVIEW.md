@@ -1308,3 +1308,46 @@ The owner chose everything except dropping the "Ausgeliehenes nicht als verfügb
   check had: the task form's pickers didn't open (the property button's `onclick={undefined}` came after the popover
   trigger's spread props and replaced its handler); also fixed: the dialog's close button over the title field, an
   empty footer for viewers, the "Aufgaben verwalten" hint shown to viewers.
+
+### 2026-11-22: Schnellerfassung (T-3)
+
+- **Rescoped** with the owner: the planned Inventur (stored count sessions, expected vs. counted, review and apply)
+  became a fast first entry only; recounts never happened. Designed with standalone mockups (removed): desktop
+  input line ("40 Heringe", "5 Gaskocher einzeln", "Kohtenplane K09-K11") with a plain-fields fallback, phone
+  steps, a "Menge | Einzeln" toggle, a number grid for non-consecutive labels, name suggestions, a calm layout
+  (fixed slots, explanations behind an info icon, a one-line history).
+- **Built** per PLAN.md: `POST /quick-entries` adds to a variant the client names (relative stock update, items
+  with rule tasks) or creates a material; `POST /quick-entries/undo` reverses one entry and refuses when later
+  entries, loans or damage reports would be lost. `MaterialService.insert`, `ItemService.insertAll`/`deleteAll`
+  extracted and shared. Frontend: `quick-entry.ts` (line parser, label lists, name matching), page
+  `/materials/quick`, components in `lib/components/quick-entry/`, entry button and empty-state link on the
+  material list; `mutate` accepts `null` for no success toast.
+- **Independent review of the plan** changed it before building: the client says what an entry adds to instead of
+  the server matching names (no advisory lock, no second copy of the rule; a name taken meanwhile is the usual 409,
+  after which the page reloads and the line shows "adds to"); undo of a created bulk material refuses after later
+  additions; undo ids are cross-checked; a material whose only variant is named is reachable ("Welche?"); plain
+  numbers at the end of the line stay in the name (decimals, sizes) and lists need `#` unless they are letter ranges
+  (`K09-K11`); no Alt+E. Not taken: "bleibt in Regal A" in the status line (owner: clutter).
+- **Verified:** backend 122 tests (8 new); frontend check, lint, 232 tests (17 new for the parser, matching and planning).
+  Browser pass on desktop: suggestions and ↓/Enter, auto-numbering after existing labels, new material with
+  category carried over, adding to stock, the 409 when a name was taken meanwhile (toast, reload, then "adds to"),
+  history with edit and undo, plain fields with the number popover. Phone (DevTools device mode): the steps for an
+  existing individual material with the grid ("1–4 + 8") and for a new one through all four steps, the history,
+  the location line. Fixed there: the "Nur zählen" card looked preselected before any choice.
+- **Two independent reviews of the built feature** (UI/UX; code). Fixed: a double-clicked undo subtracted the stock
+  twice (the entry now leaves the history first); quick-entry stock updates now take the variant lock like
+  purchases and the material dialog, which read and write absolute stock and could otherwise drop a +40; a dead
+  `23503` catch (RESTRICT reports `23001`, already handled globally) removed, with a test for undoing a created
+  material that was lent out; numbers picked in the grid are kept beside the line instead of written into it
+  (labels like "K45 01" or "Großes Zelt" broke the round trip); the grid's field reads lists ("K01-K12", comma
+  separated, spaces inside labels allowed) and replaces the untouched automatic numbers; the phone count field no
+  longer jumps back to 1, Enter/Go moves on, the name gets the focus after saving, the bottom button sits right
+  where the bottom bar is hidden; input cleared as soon as the API answers (nothing typed meanwhile is lost); focus
+  back to the input after the toggle, the numbers popover and undo; numbers dropped when the name changes; phone
+  category chips filter while typing; the location line opens by itself once while none is chosen; cards titled
+  "Menge"/"Einzeln"; stale comments; one item limit shared by `/items/batch` and quick entry. The planning rules
+  moved to a pure `planEntry` with tests. Not changed: undo trusts the entry's result, so a stock recounted by hand
+  in between isn't detected (documented); suggestions only by substring; numbering ignores sibling variants.
+  Owner decisions afterwards: a non-blocking hint for a count typed at the end ("Heringe 40" when Heringe exists:
+  "Anzahl vorn: „40 Heringe“?" in the status line of the smart line; matching runs on the loaded data, no API
+  calls while typing); location and place are not remembered across reloads.

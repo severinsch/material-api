@@ -40,8 +40,7 @@ maintainability, UX and security rather than by how much code changes.
 1. Done 2026-11-09: T-2, T-4, T-5, T-6, T-8, T-9, T-10, T-11, T-12 (see REVIEW.md). T-13 (2026-11-13, owner rolls it out)
    and the follow-ups T-18 … T-21 are done too; T-19 was dropped.
 2. T-1 (backups): done 2026-11-13, restic → Cloudflare R2, alerts via healthchecks.io.
-3. T-3 (Inventur) and T-7 (Aufgaben): explore with the owner first (open questions listed), compare designs live,
-   then plan. T-5 and T-6 help T-3 and are worth doing before it.
+3. T-7 (Aufgaben): done 2026-11-14. T-3 (now Schnellerfassung, first entry only): built 2026-11-22.
 
 After an API change: `UPDATE_OPENAPI=1 ./gradlew clean test` here, then `npm run api:generate` in the frontend (see
 CLAUDE.md). Deploying is manual: images are built and pushed, the owner rolls them out on the VPS.
@@ -97,37 +96,38 @@ CLAUDE.md). Deploying is manual: images are built and pushed, the owner rolls th
 
 ## Knowing what we own
 
-- [~] **T-3 Inventur mode.** A guided stock count that is also the way to enter the real inventory the first time.
-  Owner (2026-11-06): entering on a desktop/laptop first is fine (a laptop can come to the storage room); support the
-  phone only if it's actually good there; spreading the work over several sessions is nice to have.
+- [x] **T-3 Schnellerfassung (was: Inventur mode).** Built 2026-11-22 (PLAN.md, REVIEW.md). A fast way to enter the real inventory the first time, instead
+  of creating materials one by one through the material dialog and then adding items on each material's page.
 
-  **Concept (draft, not agreed in detail):**
-  - **An Inventur is a stored session**, not a browser draft: it spans several visits and both laptop and phone, so
-    counts are saved on the server as they are entered. "Inventur starten" (name, e.g. "Inventur Herbst 2026"),
-    scope all or selected storage locations. One open Inventur per Stamm at a time.
-  - **Per storage location** a checklist of what should be there (bulk stock and items with that location, sorted by
-    `location_detail`, the free-text shelf/compartment field):
-    - bulk: "Heringe (Regal 3 · Fach 2): erwartet 120, gezählt [__]". "Expected" is stock minus what's lent out.
-    - items: one row per identifier, "da" / "fehlt", optionally condition and location detail on the spot.
-    - "Hier noch gefunden …": an existing material that's stored elsewhere, or a **new material** with a short form
-      (name, category with suggestions from T-5, tracking type, count or identifiers). This makes the first entry the
-      same flow as a recount, only with empty "expected" columns.
-  - **Not counted ≠ zero:** rows nobody touched stay "nicht gezählt" and change nothing. Progress per location
-    ("Regal 3: 14 von 20 gezählt").
-  - **Desktop:** a table per location, keyboard-friendly (type a number, Enter goes to the next row; quick rows for new
-    materials). **Phone:** one location at a time, large number fields with −/+, sticky "Weiter". Same data, two
-    layouts.
-  - **Review and apply:** a list of differences (bulk: expected vs. counted; items: missing, found elsewhere,
-    condition changed; new materials), each with a checkbox, applied in one transaction. Missing items are offered
-    as LOST, not set automatically. The finished Inventur stays readable as a record ("Heringe: 120 → 104,
-    Inventur Herbst 2026"), which answers "where did the Heringe go" without a general stock ledger (decided against
-    in REVIEW.md, DB-3).
-  - **Data (rough):** `inventories` (name, started/finished, scope), `inventory_counts` (variant, location, counted,
-    by, at), `inventory_item_checks` (item, seen, location, condition). Tenant-owned tables following the RLS
-    convention in README.md.
-  - **Open, to explore with the owner:** what happens to normal edits while an Inventur is open (likely allowed; the
-    review compares against the stock at apply time); whether several people count different shelves at once; how
-    the screens look (compare live with the variant switcher before building).
+  **Decisions (owner, 2026-11-22):**
+  - **First entry only; no recounts.** A stock count has never happened, so the stored Inventur session (expected
+    vs. counted, review and apply, a record per count) was dropped. A recount mode can be reconsidered if real use
+    asks for it.
+  - **No session, no locking:** each entered row is saved at once as a normal create, so several people can enter
+    at the same time and normal edits stay possible. The person entering keeps track of which shelves they've done
+    (shelves aren't labelled); the app doesn't track progress.
+  - **Rows:** name, count, bulk or individual, category and place; the storage location, place and category carry
+    over from row to row. Everything else (description, purchases, condition, damage, variants) is done later in the
+    normal dialogs; similar materials ("Seil 10 m", "Seil 15 m") are combined later with the existing merge.
+  - **Existing material:** a name matching an existing material adds to it: bulk adds the count to the stock
+    ("80 → 120"), individual adds items numbered after the existing ones.
+  - **Individual without written labels** (e.g. the Gaskocher, whose gas hoses are replaced per cooker): items are
+    numbered automatically (1, 2, 3 … or from a given start like "K01"). The UI must make the difference between
+    "5 × X as bulk stock" and "5 individual X" clear.
+  - **Desktop and phone both get a streamlined flow**, which may look different; phone layouts are compared in the
+    mockups.
+  - Mockups in `fe:src/routes/[tenant]/mockups/schnellerfassung` (temporary). Chosen (owner, 2026-11-22):
+    desktop: one "smart" input line ("40 Heringe", "5 Gaskocher einzeln", "Kohtenplane K09-K11", "… 1-5, 7-9"),
+    with a switch to plain fields that interpret nothing; phone: steps (Was? → Menge/Einzeln → Wie viele? →
+    Kategorie → Speichern button). Bulk vs. individual is always a "Menge | Einzeln" toggle. Similar existing names
+    are suggested while typing ("Plane" → Kohtenplane) on both. Storage location and place are one collapsed line.
+    Keep the UI calm: fixed slots instead of text appearing while typing, explanations behind info icons, the
+    "just entered" list reduced to one line with undo plus a collapsed history.
+  - Numbers that aren't consecutive (Kohtenplanen 1–5 and 7–9, 6 lost): a tappable grid (existing numbers
+    crossed out) plus a field for other labels ("Rot"); the line also takes lists ("1-5, 7-9", "1-10, Rot").
+    Ranges are shown as one run whenever counting up gives the next label ("1–12", "K08–K12").
+  - The category sits next to the save button (easy to miss elsewhere); the history keeps edit and undo.
+
 - [x] **T-4 Search by item label.** The material search (`fe:src/routes/[tenant]/+page.svelte:119-126`) looks at
   names, category, description, location and variant names, but not item identifiers. Typing "K07" should find the
   material and show the item (expand the row). The loan dialog's search already includes identifiers
@@ -152,7 +152,7 @@ CLAUDE.md). Deploying is manual: images are built and pushed, the owner rolls th
 ## Care and replacement
 
 - [x] **T-7 Aufgaben: one-off and recurring tasks linked to material.** Built 2026-11-14 with the review findings
-  worked in (PLAN.md, REVIEW.md); uncommitted in both repos until the browser pass. A small built-in task list rather than a
+  worked in (REVIEW.md). A small built-in task list rather than a
   special "inspection" feature. Examples: "Gasschlauch Kocher 2 tauschen" (due 03/2027; the gas hose expires and is
   replaced, the cooker stays the same item), "Erste-Hilfe-Kasten prüfen" every 12 months, "Jurte 1 nach Lager
   trocknen" (one-off, urgent; wet tents get mouldy), "Kohten imprägnieren" every few years.

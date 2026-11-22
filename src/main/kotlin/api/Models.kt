@@ -304,6 +304,85 @@ data class NewIndividualItem(
     }
 }
 
+// ========= Quick entry (Schnellerfassung) =========
+
+/**
+ * One entry of the quick entry, used to enter an inventory the first time: it adds to the existing variant
+ * [variantId], or creates a material named [name] with one variant. Bulk entries have a [count], individual ones the
+ * [identifiers] of their new items (condition GOOD). New items and new stock get the storage location; existing
+ * stock gets it only if it has none yet. [category] is only used for a new material.
+ */
+@Serializable
+data class NewQuickEntry(
+    val variantId: Uuid? = null,
+    val name: TrimmedString? = null,
+    /** Must be the variant's type when adding to one. */
+    val trackingType: MaterialTrackingType,
+    val count: Int? = null,
+    val identifiers: List<TrimmedString>? = null,
+    val category: TrimmedString? = null,
+    val storageLocationId: Uuid? = null,
+    val locationDetail: TrimmedString? = null
+) {
+    init {
+        require((variantId == null) != (name == null)) { "Gib entweder ein Material oder einen neuen Namen an." }
+        name?.let { requireText(it, "Der Name", maxLength = 255) }
+        requireMaxLength(category, "Die Kategorie", 100)
+        requireMaxLength(locationDetail, "Der Platz im Lagerort", 255)
+        when (trackingType) {
+            MaterialTrackingType.BULK -> {
+                require(identifiers == null) { "Was nach Menge erfasst wird, hat keine Nummern." }
+                require(count != null && count in 1..MAX_QUICK_ENTRY_COUNT) {
+                    "Die Anzahl muss zwischen 1 und $MAX_QUICK_ENTRY_COUNT liegen."
+                }
+            }
+
+            MaterialTrackingType.INDIVIDUAL -> {
+                require(count == null) { "Einzeln Erfasstes wird über die Nummern gezählt." }
+                require(!identifiers.isNullOrEmpty()) { "Es wurden keine Nummern angegeben." }
+                require(identifiers.size <= MAX_QUICK_ENTRY_ITEMS) {
+                    "Es können höchstens $MAX_QUICK_ENTRY_ITEMS Gegenstände auf einmal erfasst werden."
+                }
+                identifiers.forEach { requireText(it, "Die Kennung", maxLength = 100) }
+            }
+        }
+    }
+}
+
+const val MAX_QUICK_ENTRY_COUNT = 9999
+/** Most items one request creates, here and in `POST /items/batch`. */
+const val MAX_QUICK_ENTRY_ITEMS = 100
+
+/** What a quick entry did; the parts in [QuickEntryUndo] undo it. */
+@Serializable
+data class QuickEntryResult(
+    /** The material after the entry. */
+    val material: Material,
+    val variantId: Uuid,
+    /** Whether the entry created the material. */
+    val created: Boolean,
+    /** Pieces added: the count, or the number of new items. */
+    val count: Int,
+    /** The new items of an individual entry. */
+    val itemIds: List<Uuid>
+)
+
+/** Undoes one quick entry; the fields are those of its [QuickEntryResult] ([count] only matters for bulk). */
+@Serializable
+data class QuickEntryUndo(
+    val variantId: Uuid,
+    val created: Boolean,
+    val count: Int,
+    val itemIds: List<Uuid> = emptyList()
+) {
+    init {
+        require(count > 0) { "Die Anzahl muss mindestens 1 sein." }
+        require(itemIds.size <= MAX_QUICK_ENTRY_ITEMS) {
+            "Es können höchstens $MAX_QUICK_ENTRY_ITEMS Gegenstände auf einmal entfernt werden."
+        }
+    }
+}
+
 // ========= Purchases (bulk materials only) =========
 
 @Serializable

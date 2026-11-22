@@ -141,6 +141,14 @@ number of units, filled by one or more interchangeable materials.
   are listed individually. Within a group, a material appears either once as "any variant" or with distinct
   variants.
 
+### Quick entry
+
+`/quick-entries` is for entering an inventory the first time, one row at a time: an entry adds to a variant the
+client names (bulk: the count is added to the stock, so entries of several people sum up; individual: new items with
+the given identifiers) or creates a material with one variant. The server matches no names; if a name was taken
+meanwhile, that's the usual 409. `/quick-entries/undo` reverses one entry, given its result, unless something
+happened since that would be lost (later entries, loans, damage reports).
+
 ### Tasks
 
 A task (`/tasks`) has a title, an optional note, due date, assignee (a member) and label, and is about materials and

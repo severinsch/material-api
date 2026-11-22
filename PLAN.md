@@ -1,234 +1,193 @@
-# Plan: Aufgaben (T-7)
+# Plan: Schnellerfassung (T-3)
 
-Tasks linked to material: one-off and recurring tasks, rules (one recurring task per item of a material) and
-routines (several tasks at once around a date, e.g. before a camp). The design was settled with the owner on
-2026-11-13/14 using standalone mockups (`fe:src/routes/mockups/aufgaben`, removed when this is built); the decisions
-are in TODO.md under T-7. The previous plan (T-1 backups) is done; see git history.
+A fast way to enter the real inventory the first time, instead of creating materials one by one through the material
+dialog and then adding items on each material's page. The design was settled with the owner on 2026-11-22 using
+standalone mockups (`fe:src/routes/[tenant]/mockups/schnellerfassung`, removed when this is built); the decisions are
+in TODO.md under T-3. The previous plan (T-7 Aufgaben) is done; see git history.
 
 Status: `[ ]` open, `[x]` done. `api:` = this repo, `fe:` = `~/projects/material-frontend`.
 
 ---
 
-## 1. Concepts
+## 1. Behaviour
 
-- **Task:** title, optional note, optional due date, "dringend" flag, label (Prüfung, Reparatur, Pflege, Einkauf,
-  Sonstiges), optional assignee (a member), links to materials and/or individual items (several). Open until
-  completed; completing records when, who (name as of then) and an optional note.
-- **Checklist:** part of the note. Lines starting with `[ ] ` / `[x] ` are checkboxes; the API stores the note as
-  text and knows nothing about them. Ticking a box is editing the note (editors). A recurring task's next instance
-  gets the note with all boxes unticked.
-- **Recurring:** `repeatMonths`. Completing creates the next task, due `repeatMonths` after completion by default
-  (the completion dialog shows the date and lets you change it). The next task points to the completed one
-  (`previousId`), which gives the history ("zuletzt erledigt am … von …") without matching titles.
-- **Rule:** "Gasschlauch tauschen, alle 5 Jahre, für jeden Gaskocher". Only for individually tracked materials. On
-  creation, one recurring task per item (active or in repair), linked to the item, due `repeatMonths` after the
-  item's purchase date if known and wanted, else after today. New items of the material get theirs when created.
-  The next task after completing a rule task takes title, note, assignee, label and interval from the rule, so
-  editing a rule affects every task created afterwards, never existing ones.
-- **Routine:** a name, what day 0 is ("Lagerbeginn"), and steps (a task template with a day offset, negative =
-  before). Starting it for an occasion ("Pfingstlager 2027") and a date creates one task per step, due date + offset,
-  marked with the routine and the occasion. A routine's past runs are derived from those tasks.
-- **From a damage report:** a task can reference the report it came from. Neither closes the other; the completion
-  dialog offers "Schadensmeldung als behoben markieren" as an explicit, unticked option.
+- **One entry = one row:** a name, a count, bulk ("Menge") or individual ("Einzeln"), the numbers of individual
+  items, a category. It is saved at once as a normal change of the inventory; there is no session, draft or apply
+  step, and no locking. Several people can enter at the same time, and normal edits stay possible.
+- **Where:** the storage location and the place within it (free text, `location_detail`) are set once at the top
+  (one collapsed line) and apply to every following entry until changed.
+- **New or existing:** if the name matches an existing material, the entry adds to it; otherwise it creates one.
+  - Bulk: the count is added to the stock ("Heringe 80 → 120").
+  - Individual: new items with the given identifiers.
+  - New material: bulk with that stock, or individual with those items; category from the entry.
+  - The material's kind and category win for existing materials (toggle and category locked in the UI).
+- **Numbers of individual items:** automatic (1, 2, 3 … or, for an existing material, after its highest number,
+  e.g. K09 after K08), or chosen: a list in the line, or the grid editor (tap free numbers, existing ones crossed
+  out, plus a field for other labels like "Rot").
+- **Desktop:** one smart input line (see §4.1), with a switch to plain fields that interpret nothing. Name
+  suggestions while typing ("plane" → Kohtenplane), the category field next to the save button, a fixed-height
+  status line ("Heringe: Bestand 80 → 120", "Neues Material „Gaskocher“", or what's wrong), Enter saves.
+- **Phone:** steps: Was? (name with suggestions) → Menge oder einzeln? (new materials only) → Wie viele? (with the
+  numbers, "andere Nummern" opens the grid) → Kategorie (new materials only) → Speichern. One fixed button at the
+  bottom (Weiter / Speichern).
+- **History:** one quiet line "Zuletzt: Gaskocher 1–5 · rückgängig" plus a collapsed "Verlauf (n)" with edit (opens
+  the normal material dialog) and undo per entry.
+- **Who:** editors (`EDIT`), like creating materials.
 
 ## 2. Decisions made while planning (owner may veto in review)
 
-1. **Deleting a rule** deletes its open tasks too (the confirmation says so); completed ones stay as history.
-   Keeping them would leave orphans that recur forever on their own.
-2. **Reopening a completed task** ("Rückgängig", or "Wieder öffnen" in the task dialog; the check of a done task is
-   inert) also deletes the task created by that completion; the toast says so. It is the exact inverse of completing.
-   If that next task is completed too, reopening answers 409 (it would fork the series).
-3. **Retired items** (lost, decommissioned) get no new rule tasks; their existing open tasks stay until someone
-   deletes them (no hidden side effect on retiring).
-4. **Merging materials** moves task links and rules of the merged materials to the remaining one (otherwise links
-   would silently disappear with the deleted materials).
-5. **Viewers** see all tasks and may change, complete and reopen those assigned to them (permission
-   `WORK_ON_TASKS`), but not hand them to someone else. So they can tick checklists through the normal update; owner,
-   2026-11-14, instead of a separate checklist endpoint.
-6. **All tasks are loaded at once** (open and done, a few hundred over years); filters are client-side.
-7. "Today" on the server (default next due date, first rule due date) is the date in Europe/Berlin.
+1. **The history is local:** only this device's entries since the page was opened, kept in memory. No shared
+   "entered by everyone" list (the mockup's "Anna" rows), so no new table. What others enter shows up in
+   suggestions and counts after the next save or reload. Reason: the shared list needs a stored log of entries,
+   and with about one or two people entering at once its value is small.
+2. **The client decides new vs. existing, explicitly** (review #1): it matches the name case-insensitively
+   against the display names of the variants ("Heringe", "Seil 15 m") and shows the result; the request then
+   carries either the `variantId` to add to, or a name for a new material. The server matches nothing. If someone
+   else created the name meanwhile, the existing unique constraint answers 409 ("gibt es schon"), the client
+   reloads, the line now says "adds to", and the user saves again. No advisory lock, no second copy of the rule.
+3. **Names of materials with named variants** are matched by variant display name only ("Seil 15 m"); the bare
+   material name ("Seil") shows "Welche?" with the variants as suggestions, also when there is only one named
+   variant (review #6). No variant creation in quick entry.
+4. **Archived materials** aren't suggested or matched by the client; a name of one shows "ist archiviert" (names
+   are unique). The API doesn't refuse adding to an archived variant, like elsewhere.
+5. **Kind mismatch** for an existing variant is the existing `requireVariant` 400 ("… wird nicht einzeln
+   erfasst."); the client prevents it by locking the toggle.
+6. **Existing bulk stock** keeps its storage location and place; only if it has none yet, the current ones are set.
+   (Bulk stock has one location per variant, DB-3.) The status line doesn't mention it (owner: clutter). Undo
+   doesn't reset a location the entry filled in.
+7. **New items** get condition GOOD (the item dialog's default), status ACTIVE, and the current location and place.
+   Rule tasks of the material are created for them, as in `ItemService.createAll`.
+8. **The client sends explicit identifiers** for individual entries (it shows them anyway); the server only checks
+   them. If someone took one meanwhile, the usual "K09 gibt es schon." 409 comes back and the client reloads the
+   material's items, so the next suggestion is right.
+9. **Undo** reverses exactly one entry through a stateless endpoint, given what the save response returned: a
+   created material is deleted with its new items, added stock is subtracted, added items are deleted (with their
+   open rule tasks, like deleting an item). It is refused (409) if that's no longer possible: a created bulk
+   material's stock isn't exactly the entry's count any more (later entries added to it: "undo those first"); a
+   created material got other items, purchases, loans or kit uses; the stock would drop below what's lent out; an
+   item was lent out or has a damage report. No time limit. The server checks that the ids belong together
+   (review #3).
+10. **Limits:** count 1–9999 for bulk, at most 100 items per entry (`ItemService.MAX_BATCH`).
+11. **Entry point:** a "Schnellerfassung" button on the material list next to "Material anlegen" (editors), and in
+    the empty state of the list ("Noch keine Materialien. Mit der Schnellerfassung geht das Erfassen schneller.").
+12. **Desktop mode** (line or fields) is remembered per browser in localStorage.
+13. **Category** of the entry carries over from the last new material; it starts empty. Suggestions come from the
+    existing categories (`#lib/categories.ts`, the same as the material dialog), as a dropdown under the field on
+    desktop and as chips on the phone.
 
-## 3. Schema (`V7__tasks.sql`)
+## 3. API
 
-All tables tenant-owned per the README convention (tenant_id default, composite foreign keys, RLS policy).
+No schema change.
 
-- `task_label` enum: `INSPECTION, REPAIR, CARE, PURCHASE, OTHER`.
-- `task_rules`: id, title VARCHAR(255), material_id → materials ON DELETE CASCADE, repeat_months INT > 0,
-  from_purchase BOOL, assignee_id → users ON DELETE SET NULL, label, note TEXT.
-- `task_routines`: id, name VARCHAR(100) unique per tenant, anchor VARCHAR(100).
-- `task_routine_steps`: id, routine_id → task_routines ON DELETE CASCADE, position, offset_days INT
-  (−365…365), title, note, assignee_id → users SET NULL, label, urgent.
-- `task_routine_step_links`: step_id → steps CASCADE, material_id → materials CASCADE, or item_id →
-  individual_items CASCADE (exactly one).
-- `tasks`: id, title, note, due_date DATE, urgent, label, assignee_id → users SET NULL, repeat_months,
-  completed_at TIMESTAMPTZ, completed_by VARCHAR(255), completion_note TEXT,
-  previous_id → tasks ON DELETE SET NULL (previous_id), rule_id → task_rules ON DELETE SET NULL (rule_id),
-  routine_id → task_routines ON DELETE SET NULL (routine_id), occasion VARCHAR(100),
-  damage_report_id → damage_reports ON DELETE SET NULL (damage_report_id); `completed_by` set iff `completed_at`.
-  (`SET NULL (column)` keeps tenant_id, needs Postgres 15+; we run 18.)
-- `task_links`: task_id → tasks CASCADE, material_id → materials CASCADE, or item_id → individual_items CASCADE
-  (exactly one); unique per task.
-- Indexes on the foreign keys used for lookups; `updated_at` triggers like the other tables.
+### 3.1 `POST /tenants/{tenantId}/quick-entries`
 
-## 4. API (`api:`)
+Request (`NewQuickEntry`):
 
-Models (`Models.kt`): `TaskLabel`; `Task` (id, title, note, dueDate, urgent, label, assigneeId, assigneeName,
-repeatMonths, materialIds, itemIds, completedAt, completedBy, completionNote, previousId, ruleId, routineId, occasion,
-damageReportId); `NewTask` (the editable fields plus damageReportId on create); `TaskCompletion` (note, nextDueDate);
-`TaskRule`/`NewTaskRule`; `TaskRoutine`/`NewTaskRoutine` with `RoutineStep`; `RoutineStart` (occasion, anchorDate).
+```
+variantId: Uuid?                    // add to this variant, or
+name: TrimmedString?                // create a material of this name (exactly one of the two)
+trackingType: BULK | INDIVIDUAL     // must match the variant's (requireVariant)
+count: Int?                         // BULK: 1–9999
+identifiers: List<TrimmedString>?   // INDIVIDUAL: 1–100, each max 100, no duplicates
+category: TrimmedString?            // only for a new material
+storageLocationId: Uuid?
+locationDetail: TrimmedString?      // max 255
+```
 
-Permissions: new `WORK_ON_TASKS` for all roles (like REPORT_DAMAGE: the service restricts viewers further).
+Response (`QuickEntryResult`): `material: Material` (current state), `variantId`, `created: Boolean`,
+`count: Int`, `itemIds: List<Uuid>`. The client shows the history from it and sends parts of it back for undo.
 
-| Route | Permission |
-|---|---|
-| `GET /tasks` (query `open`, `materialId` = linked to the material or one of its items), `GET /tasks/{id}` | READ |
-| `PUT /tasks/{id}`, `POST /tasks/{id}/complete` (returns the task and the next one), `POST /tasks/{id}/reopen` | WORK_ON_TASKS (viewers: only assigned to them) |
-| `POST /tasks`, `DELETE /tasks/{id}` | EDIT |
-| `GET /task-rules`, `GET /task-routines` | READ |
-| `POST/PUT/DELETE /task-rules…`, `POST/PUT/DELETE /task-routines…`, `POST /task-routines/{id}/start` | EDIT |
+Service (`QuickEntryService`), in one transaction: validate the shape (400); `requireLocation`; then
 
-Services: `TaskService` (tasks, completion, rules, routines in one service or split into `TaskRuleService` and
-`TaskRoutineService` if it grows), hooks in `ItemService.createAll` (rule tasks for new items) and
-`MaterialService.merge` (move links and rules). Checks: assignee must be a member (unless unchanged, as for loans),
-linked materials/items must exist, rule material must be individually tracked, completing a done task → 409.
+- existing (`variantId`): `requireVariant(variantId, trackingType)`. Bulk: `UPDATE bulk_stock SET
+  quantity_available = quantity_available + :count` (atomic), location/place if empty. Individual: item creation
+  shared with `ItemService.createAll` (same checks, identifier clash 409, rule tasks).
+- new (`name`): insert the material with one unnamed variant and the category, then its stock or items. A taken
+  name is the existing `materials_name_key` 409.
 
-Tests: `TaskApiTest` (CRUD, links, validation, completion with recurrence and next due date, reopen, history via
-previousId, rules: creation from purchase date / today, new items, next from rule, delete; routines: write, start,
-offsets; merge moves links and rules), viewer rules in `PermissionTest`, tasks/rules/routines in
-`TenantIsolationTest`. `UPDATE_OPENAPI=1 ./gradlew clean test`. README: features, permission table.
+### 3.2 `POST /tenants/{tenantId}/quick-entries/undo`
 
-## 5. Frontend (`fe:`)
+Request: `QuickEntryUndo { variantId, created, count, itemIds }` (from the result). The material is taken from
+the variant; every item must belong to that variant (else 400), at most 100. Route needs `EDIT`.
 
-- `npm run api:generate`; types in `lib/api/index.ts`; `WORK_ON_TASKS` in `lib/permissions.ts`.
-- `lib/tasks.ts` (+ tests): labels, loose due dates, grouping (Überfällig / Nächste 2 Wochen / Später / Ohne Datum),
-  sorting, note parsing (checklist), history chain, routine offsets text.
-- Components (from the mockups, wired to the API): `TaskList`, `TaskMeta`, `TaskCheck`, `TaskDialog` (read-only
-  view with tickable boxes for editors, "Bearbeiten" switches to the form), `TaskForm` (title, `NoteEditor`, dashed
-  property buttons), `NoteEditor`, `NoteView`, `TaskLinkPicker` (materials and items), `CompleteDialog` (note, next
-  due date, follow-ups: Kauf erfassen, item back to active, damage report resolved), `RuleDialog`, `RoutineDialog`
-  with `RoutineTimeline` (drag & drop, arrow keys), `RoutineStartDialog`, `InfoHint`.
-- Pages: `/[tenant]/tasks` (list, toolbar: search, assignee, Art multi-select, Erledigte; "Neue Aufgabe" and
-  "Verwalten" for editors), `/[tenant]/tasks/manage` (Routinen, Regeln, Wiederkehrende Aufgaben; editors).
-- Material page: Aufgaben section (open tasks of the material and its items, last completions; hidden when there
-  are none); "Aufgabe erstellen" in the ⋯ menu and on open damage reports.
-- Overview: "Aufgaben" card (overdue and next 2 weeks).
-- Packing list: a subtle marker on lines whose material or items have an open urgent task (one set built from the
-  open urgent tasks; no effect on the allocation).
-- Navigation: "Aufgaben" for everyone; on phones it replaces "Lagerorte" in the bottom bar.
-- Remove the mockups, the variant switcher and the `/mockups` hook exception.
+- `created` and BULK: refuse unless the stock is exactly `count` (later entries added to it); delete the material
+  (a history foreign key → 409 as in the normal delete).
+- `created` and INDIVIDUAL: refuse if the material has items other than `itemIds`; delete those items (open rule
+  tasks with them), then the material.
+- existing BULK: lock the stock; refuse if `available − count` < lent out; subtract.
+- existing INDIVIDUAL: refuse if an item is on loan or has history; delete them as `ItemService.delete` does.
+- Unknown variant → 404 with the usual "gibt es nicht mehr" message.
 
-## 6. Review (2026-11-14, before building)
+### 3.3 Tests (`QuickEntryTest`)
 
-Checked against the code and the owner's "keep it simple" rule. Changes worked in:
+New bulk; new individual; existing bulk adds (two adds sum up); existing individual adds items and creates rule
+tasks; taken name → 409; kind mismatch → 400; identifier clash → 409; location of existing stock set only when
+empty; undo for each case and its refusals (later additions, lent out, items of another variant); viewer → 403;
+another tenant's ids → not found. OpenAPI regenerated (`UPDATE_OPENAPI=1 ./gradlew clean test`).
 
-- `damage_reports` has no `UNIQUE (id, tenant_id)` yet, which the composite foreign key from `tasks` needs: V7 adds it.
-- A rule's material can't be changed (400, like the item of a damage report): its tasks are linked to its items.
-- Starting a routine whose step assignee is no longer a member creates that task unassigned instead of failing:
-  the template was valid when written, and failing a whole start over it helps nobody.
-- Task responses carry the assignee's display name, which viewers otherwise don't see (no VIEW_MEMBERS). Accepted:
-  within a Stamm, who does a task is not sensitive, and loans already show names to editors.
+## 4. Frontend
 
-Considered and left as is:
+### 4.1 `fe:src/lib/quick-entry.ts` (+ tests)
 
-- Rule tasks follow the rule when recurring, so a manually changed assignee on one of them is reset at the next
-  instance. Simple and predictable; the rule is the place to change it.
-- Old purchase dates make rule tasks overdue right away. That's true information, and the rule dialog's preview
-  shows it before saving.
+Pure functions, ported from the mockup (`mock.svelte.ts`) with unit tests for every rule:
 
-## 7. Order
+- `parseLine(line)`, reading from the outside in:
+  1. A number at the start followed by a space is the count (`40 Heringe`, `40x`, `40 Stk.`).
+  2. `einzeln` / `nummeriert` as the last word: individual.
+  3. Before that, a list of labels if marked as one: it starts with `#` or `Nr.` (`#7`, `#1-5, 7-9`,
+     `#1-10, Rot`), or it is a range of labels with letters (`K13-K15`, `K13-15`). Plain numbers at the end stay
+     in the name, so decimals and sizes are safe (`Spanngurt 2,5`, `Isomatte 180-200`, `Seil 15 m`; review #5).
+     An unreadable marked list (`#K12-K10`) is an error, not part of the name.
+  4. Or `ab K01`: individual, numbered from there.
+  5. The rest is the name; no count means 1. Count and list disagreeing is an error.
+  Returns the name's position in the line, so a suggestion replaces only the name.
+- `parseList`, `compactList` (a run continues while counting up gives the next label: "1–12", "K08–K12").
+- `matchMaterial(materials, name)` → existing variant, new, "which variant?", archived, or ambiguous (decisions
+  2–4), `similarMaterials(materials, name)` (variant display names containing the text, from two letters,
+  archived excluded).
+- `autoIdentifiers(existingIdentifiers, start, count)` using `nextIdentifier` / `numberedIdentifiers`.
 
-1. [x] Migration, tables, models, services, routes, tests, openapi.json, README.
-2. [x] Frontend types, `lib/tasks.ts` with tests, components, pages, material page, overview, packing hint, nav.
-3. [x] Remove mockups and switcher; lint, check, tests in both repos; try it in the browser against a local API.
-4. [x] Work in the review findings (section 8), 2026-11-14.
-5. [x] REVIEW.md progress log, TODO.md T-7 ticked.
-6. [x] Browser pass of the changes, desktop and phone (DevTools device mode), 2026-11-14.
-7. [ ] Commit and deploy when the owner asks.
+### 4.2 Page `fe:src/routes/[tenant]/materials/quick/` ("Schnellerfassung")
 
-## 8. State on 2026-11-14 and findings of the independent reviews (to work in next)
+- `+page.ts`: materials, items, storage locations (existing API calls). The entry button is only shown to editors;
+  viewers who open the URL get the API's 403 on saving.
+- `+page.svelte`: title, `QuickHere`, then desktop (`QuickLine` / `QuickFields` with the mode switch) or phone
+  (`QuickSteps`) by `MediaQuery('(width >= 48rem)')`, then `QuickHistory`. After a save, the material and items
+  are updated from the response; after a 409, materials and items are reloaded.
 
-Everything above is built and uncommitted in both repos. Backend: 111 tests pass, openapi.json regenerated. Frontend:
-svelte-check, eslint, prettier clean, 136 vitest tests pass. Tried in Chrome against a local API: ticking boxes,
-completing with next date, follow-ups (item active, damage resolved), rule tasks, material page, overview card,
-packing hint all work. Local test data: Stamm `claude-test` ("Claude Testlager") with the platform admin
-`claude.test` (also EDITOR member there); its password is not kept anywhere durable, so start the API with
-`ADMIN_SETUP_LINK_FOR=claude.test` for a new setup link if needed. Phone width was not tested in the browser.
+### 4.3 Components `fe:src/lib/components/quick-entry/`
 
-Three independent agents reviewed (backend, frontend code, UI/UX). Findings, deduplicated, by priority:
+Ported from the mockup, cleaned up:
 
-**Bugs (fix):**
-- [x] fe: Ticking checklist boxes quickly loses ticks (`TaskDialogs.toggle` builds each PUT from the last loaded
-  note). Keep the note locally, apply ticks at once, send saves one after another.
-- [x] fe: Task form (hand-rolled dialog in `TaskDialogs`) has no saving state (double "Anlegen" creates two tasks)
-  and Escape / tap outside discards edits without asking. Reuse FormDialog's guard (values comparison + confirm)
-  and a `saving` flag.
-- [x] fe: `purchaseMaterial` is never reset, so the purchase dialog reappears after later completions; use `tick()`.
-- [x] fe: Follow-ups are offered to viewers but need EDIT: only offer them with EDIT. No "Rückgängig" in the toast
-  when follow-ups ran (they aren't undone). Name the failed follow-up in the error instead of the vague message.
-- [x] fe: The completion dialog always sends `nextDueDate` computed from the task's own interval, so a rule's changed
-  interval is ignored; send it only if the user changed the date (server default uses the rule).
-- [x] fe: One tap on the check of a completed task (Erledigte list, material page) reopens it and may delete the next
-  task: make the check inert for completed tasks; reopening only via "Wieder öffnen" in the dialog.
-- [x] fe: Routine step "Tage" field: clearing it gives 0 and flips to "am Tag", hiding the field. Ignore empty input.
-- [x] fe: Routines can end up empty (untitled steps dropped silently; card shows "Infinity Tage"). Validate step
-  titles visibly; require ≥1 step (API already does); guard `span()` for no steps.
-- [x] fe: Arrow keys in `RoutineTimeline` aren't clamped to ±365.
-- [x] fe: NoteEditor: Shift+Enter or pasting several lines puts line breaks inside one line, which breaks checkbox
-  lines on save. Treat Shift+Enter as Enter, split pasted text into lines.
-- [x] api: Deleting an item cascades its task links, leaving rule tasks without links that recur forever.
-  `ItemService.delete` should delete the item's open rule tasks (same rule as deleting a rule); test.
-- [x] api: Reopening a task whose next task is already completed forks the series (completing again creates a second
-  next). Answer 409 ("Die nächste Aufgabe ist schon erledigt …") when a completed task has `previousId = id`; test.
-- [x] api: `createNext` creates rule tasks for items that are now LOST/DECOMMISSIONED (against decision 3), and
-  `createNext`/`createRuleTasks` keep assignees who left the Stamm (routine start drops them). One helper for the
-  member filter; skip the next rule task for retired items.
+- `QuickHere`: the collapsed location line (location select, place input).
+- `QuickLine`: the smart line, the fixed chip row (count, name, `KindToggle`, `NumbersButton`), the category field
+  next to Speichern, the info popover with the syntax, `NameSuggestions`, `QuickStatus`. Alt+E toggles the kind.
+  Numbers chosen in the grid are written back into the line, which stays the single source.
+- `QuickFields`: plain fields (name with suggestions, count, kind, numbers, category, Speichern) in one grid row,
+  hidden slots keep their space.
+- `QuickSteps`: the phone steps.
+- `KindToggle`, `NumberGrid` (grid + other labels), `NumbersButton` (chip + popover with the grid),
+  `NameSuggestions` (dropdown, ↓/↑, Enter/Tab picks, Escape closes), `CategoryField` (input + suggestions),
+  `QuickStatus` (one line), `QuickHistory` (last entry + collapsed list, edit opens `MaterialDialog`, undo).
+- Keys: Enter saves; it picks a suggestion only when one was highlighted with ↓/↑. No Alt+E (a browser shortcut;
+  the toggle and "einzeln" cover it).
+- The history line shows the response ("Heringe +40 → 120"), not the prediction. Auto-numbering uses the items
+  of the matched variant.
+- The entry button and empty state on `fe:src/routes/[tenant]/+page.svelte`.
+- Remove `fe:src/routes/[tenant]/mockups/`.
 
-**Decided (owner, 2026-11-14):**
-- [x] Viewers tick checklists: instead of a separate endpoint, viewers may change tasks assigned to them through the
-  normal `PUT` (permission `COMPLETE_TASKS` renamed to `WORK_ON_TASKS`), but can't hand them to someone else. See
-  decision 5.
-- [x] No nav badge for overdue tasks; the overview card is enough.
-- [x] The Members page subtitle stays removed.
+## 5. Review (2026-11-22)
 
-**Smaller (do if cheap):**
-- [x] api: Routine name uniqueness: drop the pre-check, map `task_routines_name_key` in `constraintMessages`
-  (`ErrorHandling.kt`) and document 409, like kits/materials. Document 400 on the PUT routes. Fix `findTasks` KDoc,
-  drop redundant index `idx_task_links_task_id` (only if before the migration is applied anywhere real; it's
-  unreleased), untick the rule note in `createRuleTasks` too, rename shadowing `id` params, reuse `isMember` in
-  LoanService. Drop `GET /tasks?open` if unused (kits page uses it — keep).
-- [x] api tests: merge moving rules and routine-step links and the `keep = first()` path; routine start with a
-  former member; viewer reopening others' task (403); rule with `fromPurchase = false`; damageReportId of another
-  tenant.
-- [x] fe duplication: shared helper for the item update body (also in `ItemTable.setStatus`); interval
-  (N months/years) helpers in `tasks.ts` used by TaskForm and RuleDialog (no `$effect` write-back); shared
-  member/label options and the "active or in repair" filter; `provideTaskData` should return its maps instead of
-  pages rebuilding them; overview card via `grouped()`; "N weitere später" counts undated tasks too.
-- [x] fe: RuleDialog preview copies server logic (first due); keep it simple or drop the toast count derived from it;
-  when editing, items without an open task show a date that won't be created.
-- [x] fe UX: overview card should show links (rule tasks share titles); damage-report task: short title
-  ("Reparieren: Kohte K03"), description into the note; viewers: explain greyed checks ("Erledigen kann, wem die
-  Aufgabe zugewiesen ist."); InfoHint: hover opens then click closes (drop hover or keep open while hovering;
-  distinct labels); RuleDialog wording ("1 Jahr nach dem Kauf" instead of "jährlich nach dem Kauf", "Erste
-  Fälligkeit"), shadcn RadioGroup instead of native radios; plurals ("1 Aufgaben", "1 von 5 Punkten sind");
-  "seit 26 Monaten" → years; "Tag 0 ist der" breaks for feminine words; search should cover `occasion`.
-- [x] fe a11y/touch: `pointer-coarse:h-11` on property buttons, corner checkbox button, packing-hint icon; `touch-none`
-  only on the timeline grip; assignee avatar initials + sr-only name; labels for SelectFields (assignee filter,
-  routine selects, repeat unit), note editor, phone "Verwalten" button; `aria-pressed` on "Dringend"; property buttons
-  read "Fällig: in 3 Wochen"; checkbox labels in NoteEditor; check label "„X“ als erledigt markieren"; visible focus on
-  the title input; scroll the selected timeline step's fields into view.
-- [x] fe tests for `tasks.ts`: boundaries of `looseDue`/`groupOf` (13/14, 59/60 days, "im März" same year),
-  `loosePast` near midnight, `isOverdue` for completed, `historyOf` skipping open ones, note parsing edge cases
-  (`[x]` without space, `[X]`, `- [ ]`), `toggleLine` on a non-checkbox line, unknown ids in `linkNames`/
-  `materialIdsOf`, `mayComplete`, `repeatText(1/18/24)`, `offsetText(0, '')`.
-- Later / maybe: deep links (`?q=` on /tasks for routine runs and the packing hint), shadcn Drawer for pickers on
-  phones (test on a real device), limit for the Erledigte list.
+An independent review found: server-side name matching duplicated the client's and needed a lock (→ decision 2:
+the client sends the variant id); undo of a created bulk material would swallow later additions (→ refused);
+undo ids weren't cross-checked (→ checked); a material with one named variant was unreachable by its bare name
+(→ "Welche?"); commas and ranges clash with decimals and sizes (→ plain numbers need `#`); Alt+E is a browser
+shortcut (→ dropped). Not taken: showing "bleibt in Regal A" in the status line (the owner called that clutter).
 
-### Worked in (2026-11-14)
+## 6. Steps
 
-All items above are done; two agents did the frontend bugs and cleanups, one added `tasks.ts` edge-case tests. A
-second independent review of the result found, besides frontend races in `TaskDialogs` (ticks per task, save bound to
-the form it started from, hidden close button while saving, stale checklist count, double taps), that a rule's "one
-open task per item" broke for items found again and after a merge. `createMissingRuleTasks` now skips (rule, item)
-pairs with an open task and runs on item create/update, damage-report status changes and merge. All worked in.
-Backend 114 tests, frontend 215 tests, check and lint clean; openapi.json and `schema.d.ts` regenerated. The local dev
-database got V7's changed checksum and lost the dropped index by hand. Not tried in the browser after these changes.
+- [x] api: `QuickEntryService`, models, routes, item creation shared with `ItemService`; tests; OpenAPI.
+- [x] fe: `npm run api:generate`; `quick-entry.ts` with tests.
+- [x] fe: components and page; entry button; remove the mockup.
+- [x] Browser pass (desktop and DevTools phone mode), `npm run check`, lint, tests.
+- [x] Docs: README ("Quick entry"), REVIEW.md progress log, TODO T-3.

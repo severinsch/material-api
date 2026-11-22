@@ -13,7 +13,7 @@ class ItemService(private val db: Db) {
 
     companion object {
         /** Most items created by one batch request. */
-        const val MAX_BATCH = 100
+        const val MAX_BATCH = api.MAX_QUICK_ENTRY_ITEMS
     }
 
     /** All items, or those of all variants of [materialId]. */
@@ -28,19 +28,22 @@ class ItemService(private val db: Db) {
 
     /** Creates several items at once; either all of them or none. */
     suspend fun createAll(tenant: TenantId, items: List<NewIndividualItem>): List<IndividualItem> =
-        db.tenantQuery(tenant) {
-            if (items.isEmpty()) invalid("Es wurden keine Gegenstände angegeben.")
-            if (items.size > MAX_BATCH) invalid("Es können höchstens $MAX_BATCH Gegenstände auf einmal angelegt werden.")
-            items.map { it.variantId }.distinct().forEach { requireVariant(it, MaterialTrackingType.INDIVIDUAL) }
-            items.mapNotNull { it.storageLocationId }.distinct().forEach(::requireLocation)
-            items.groupBy({ it.variantId }, { it.identifier }).forEach { (variantId, identifiers) ->
-                requireFreeIdentifiers(variantId, identifiers)
-            }
-            val ids = IndividualItems.batchInsert(items) { fill(it) }.map { it[IndividualItems.id].value }
-            // Rules of the material ("Gasschlauch alle 5 Jahre") cover new items too.
-            createMissingRuleTasks(tenant, ids)
-            findWhere { IndividualItems.id inList ids }
+        db.tenantQuery(tenant) { findWhere { IndividualItems.id inList insertAll(tenant, items) } }
+
+    /** Creates [items] and returns their ids, see [createAll]. Must be called inside a tenant transaction. */
+    internal fun insertAll(tenant: TenantId, items: List<NewIndividualItem>): List<Uuid> {
+        if (items.isEmpty()) invalid("Es wurden keine Gegenstände angegeben.")
+        if (items.size > MAX_BATCH) invalid("Es können höchstens $MAX_BATCH Gegenstände auf einmal angelegt werden.")
+        items.map { it.variantId }.distinct().forEach { requireVariant(it, MaterialTrackingType.INDIVIDUAL) }
+        items.mapNotNull { it.storageLocationId }.distinct().forEach(::requireLocation)
+        items.groupBy({ it.variantId }, { it.identifier }).forEach { (variantId, identifiers) ->
+            requireFreeIdentifiers(variantId, identifiers)
         }
+        val ids = IndividualItems.batchInsert(items) { fill(it) }.map { it[IndividualItems.id].value }
+        // Rules of the material ("Gasschlauch alle 5 Jahre") cover new items too.
+        createMissingRuleTasks(tenant, ids)
+        return ids
+    }
 
     /**
      * Replaces an item. It can move to another variant of its material (e.g. to fix a wrong entry); like a status
@@ -62,9 +65,17 @@ class ItemService(private val db: Db) {
 
     /** Deletes the item and its open rule tasks, which would otherwise recur without an item (see [TaskRules]). */
     suspend fun delete(tenant: TenantId, id: Uuid) = db.tenantQuery(tenant) {
-        val linked = TaskLinks.select(TaskLinks.taskId).where { TaskLinks.itemId eq id }
+        if (deleteAll(listOf(id)) == 0) notFound("Diesen Gegenstand")
+    }
+
+    /**
+     * Deletes the items [ids] with their open rule tasks, see [delete]; returns how many items there were. Must be
+     * called inside a tenant transaction.
+     */
+    internal fun deleteAll(ids: Collection<Uuid>): Int {
+        val linked = TaskLinks.select(TaskLinks.taskId).where { TaskLinks.itemId inList ids }
         Tasks.deleteWhere { (Tasks.id inSubQuery linked) and Tasks.ruleId.isNotNull() and Tasks.completedAt.isNull() }
-        if (IndividualItems.deleteWhere { IndividualItems.id eq id } == 0) notFound("Diesen Gegenstand")
+        return IndividualItems.deleteWhere { IndividualItems.id inList ids }
     }
 
     /** Rejects identifiers that are used twice or already taken by another item of the variant. */

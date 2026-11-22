@@ -23,6 +23,7 @@ fun Application.configureRouting(db: Db, authService: AuthService) {
                 locationRoutes(LocationService(db))
                 materialRoutes(MaterialService(db))
                 itemRoutes(ItemService(db))
+                quickEntryRoutes(QuickEntryService(db))
                 purchaseRoutes(PurchaseService(db))
                 damageRoutes(DamageService(db))
                 kitRoutes(KitService(db))

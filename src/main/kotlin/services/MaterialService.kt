@@ -32,7 +32,10 @@ class MaterialService(private val db: Db) {
 
     suspend fun get(tenant: TenantId, id: Uuid): Material = db.tenantQuery(tenant) { find(id) }
 
-    suspend fun create(tenant: TenantId, material: NewMaterial): Material = db.tenantQuery(tenant) {
+    suspend fun create(tenant: TenantId, material: NewMaterial): Material = db.tenantQuery(tenant) { insert(material) }
+
+    /** Creates a material with its variants. Must be called inside a tenant transaction. */
+    internal fun insert(material: NewMaterial): Material {
         if (material.listedVariants.any { it.first != null } || material.removedVariantIds.isNotEmpty()) {
             invalid("Ein neues Material hat noch keine Varianten, die geändert oder entfernt werden können.")
         }
@@ -42,7 +45,7 @@ class MaterialService(private val db: Db) {
             it.fillMaterial(material)
         }
         insertVariants(id, material)
-        find(id.value)
+        return find(id.value)
     }
 
     /**
@@ -114,7 +117,7 @@ class MaterialService(private val db: Db) {
      * Locks a material against concurrent changes. Locks are taken in the order materials, then variants (see
      * [lockVariantsOf]), in every path that takes both.
      */
-    private fun lockMaterial(id: Uuid) {
+    internal fun lockMaterial(id: Uuid) {
         Materials.select(Materials.id).where { Materials.id eq id }.forUpdate().singleOrNull() ?: notFound("Dieses Material")
     }
 
@@ -335,7 +338,8 @@ class MaterialService(private val db: Db) {
         }
     }
 
-    private fun find(id: Uuid): Material = findWhere { Materials.id eq id }.singleOrNull() ?: notFound("Dieses Material")
+    /** Must be called inside a tenant transaction. */
+    internal fun find(id: Uuid): Material = findWhere { Materials.id eq id }.singleOrNull() ?: notFound("Dieses Material")
 
     private fun findWhere(predicate: () -> Op<Boolean>): List<Material> {
         val materialRows = Materials.selectAll().where(predicate).orderBy(Materials.name).toList()
