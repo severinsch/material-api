@@ -95,6 +95,7 @@ object MaterialVariants : UuidTable("material_variants") {
     val materialId = reference("material_id", Materials, onDelete = ReferenceOption.CASCADE)
     val trackingType = pgEnum<MaterialTrackingType>("tracking_type", "material_tracking_type")
     val name = varchar("name", 100).nullable()
+    val weightGrams = integer("weight_grams").nullable()
 }
 
 object IndividualItems : UuidTable("individual_items") {
@@ -142,6 +143,8 @@ object DamageReports : UuidTable("damage_reports") {
 object Kits : UuidTable("kits") {
     val name = varchar("name", 255)
     val description = text("description").nullable()
+    val sleepingPlaces = integer("sleeping_places").nullable()
+    val sleepingPlacesTight = integer("sleeping_places_tight").nullable()
 }
 
 object KitGroups : UuidTable("kit_groups") {

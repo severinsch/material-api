@@ -24,7 +24,10 @@ class MaterialService(private val db: Db) {
 
     private data class Counts(val available: Int = 0, val damaged: Int = 0)
 
-    private data class VariantRow(val id: Uuid, val materialId: Uuid, val name: String?)
+    private data class VariantRow(val id: Uuid, val materialId: Uuid, val name: String?, val weightGrams: Int?)
+
+    /** A variant as listed in a [NewMaterial]; [id] is null for a new one. */
+    private data class ListedVariant(val id: Uuid?, val name: String?, val weightGrams: Int?)
 
     suspend fun getAll(tenant: TenantId, type: MaterialTrackingType? = null): List<Material> = db.tenantQuery(tenant) {
         findWhere { type?.let { Materials.trackingType eq it } ?: Op.TRUE }
@@ -36,7 +39,7 @@ class MaterialService(private val db: Db) {
 
     /** Creates a material with its variants. Must be called inside a tenant transaction. */
     internal fun insert(material: NewMaterial): Material {
-        if (material.listedVariants.any { it.first != null } || material.removedVariantIds.isNotEmpty()) {
+        if (material.listedVariants.any { it.id != null } || material.removedVariantIds.isNotEmpty()) {
             invalid("Ein neues Material hat noch keine Varianten, die geändert oder entfernt werden können.")
         }
         requireLocations(material)
@@ -55,8 +58,9 @@ class MaterialService(private val db: Db) {
     suspend fun update(tenant: TenantId, id: Uuid, material: NewMaterial): Material = db.tenantQuery(tenant) {
         lockMaterial(id)
         if (find(id).trackingType != material.trackingType) conflict("Die Erfassungsart eines Materials kann nicht geändert werden.")
-        val existing = lockVariantsOf(listOf(id)).associate { it.id to it.name }
-        val listed = material.listedVariants.mapNotNull { it.first }
+        val variants = lockVariantsOf(listOf(id))
+        val existing = variants.associate { it.id to it.name }
+        val listed = material.listedVariants.mapNotNull { it.id }
         val unknown = (listed + material.removedVariantIds).filter { it !in existing }
         if (unknown.isNotEmpty()) {
             existingVariants(unknown).firstOrNull()?.let { invalid("${variantName(it)} gehört nicht zu diesem Material. $RELOAD") }
@@ -70,7 +74,7 @@ class MaterialService(private val db: Db) {
 
         removeVariants(material.removedVariantIds.associateWith { existing.getValue(it) })
         Materials.update({ Materials.id eq id }) { it.fillMaterial(material) }
-        updateVariants(material, existing)
+        updateVariants(material, variants)
         insertVariants(EntityID(id, Materials), material)
         find(id)
     }
@@ -225,11 +229,18 @@ class MaterialService(private val db: Db) {
      * materials as well lock them first, see [lockMaterial].
      */
     private fun lockVariantsOf(materialIds: Collection<Uuid>): List<VariantRow> = MaterialVariants
-        .select(MaterialVariants.id, MaterialVariants.materialId, MaterialVariants.name)
+        .select(MaterialVariants.id, MaterialVariants.materialId, MaterialVariants.name, MaterialVariants.weightGrams)
         .where { MaterialVariants.materialId inList materialIds }
         .orderBy(MaterialVariants.id)
         .forUpdate()
-        .map { VariantRow(it[MaterialVariants.id].value, it[MaterialVariants.materialId].value, it[MaterialVariants.name]) }
+        .map {
+            VariantRow(
+                it[MaterialVariants.id].value,
+                it[MaterialVariants.materialId].value,
+                it[MaterialVariants.name],
+                it[MaterialVariants.weightGrams]
+            )
+        }
 
     /** Those of [variantIds] that exist, as a variant of any material of the tenant. */
     private fun existingVariants(variantIds: List<Uuid>): List<Uuid> = MaterialVariants
@@ -301,17 +312,28 @@ class MaterialService(private val db: Db) {
         MaterialVariants.deleteWhere { MaterialVariants.id inList ids }
     }
 
-    /** Updates the listed variants that have an id; [existing] are their current names. */
-    private fun updateVariants(material: NewMaterial, existing: Map<Uuid, String?>) {
-        val renamed = material.listedVariants.filter { (id, name) -> id != null && existing[id] != name }
+    /**
+     * Updates the listed variants that have an id; [existing] are their current rows. Names and weights are only
+     * written when they changed, so a save doesn't touch every variant's `updated_at`.
+     */
+    private fun updateVariants(material: NewMaterial, existing: List<VariantRow>) {
+        val current = existing.associateBy { it.id }
+        val changed = material.listedVariants.mapNotNull { variant ->
+            val row = variant.id?.let(current::getValue) ?: return@mapNotNull null
+            (row to variant).takeIf { row.name != variant.name || row.weightGrams != variant.weightGrams }
+        }
+        val renamed = changed.filter { (row, variant) -> row.name != variant.name }
         // Names are unique per material, so with several renames (e.g. swapped names) they are cleared first.
         if (renamed.size > 1) {
-            MaterialVariants.update({ MaterialVariants.id inList renamed.map { it.first!! } }) {
+            MaterialVariants.update({ MaterialVariants.id inList renamed.map { (row) -> row.id } }) {
                 it[MaterialVariants.name] = null
             }
         }
-        renamed.forEach { (id, name) ->
-            MaterialVariants.update({ MaterialVariants.id eq id!! }) { it[MaterialVariants.name] = name }
+        changed.forEach { (row, variant) ->
+            MaterialVariants.update({ MaterialVariants.id eq row.id }) {
+                it[MaterialVariants.name] = variant.name
+                it[MaterialVariants.weightGrams] = variant.weightGrams
+            }
         }
         if (material is NewBulkMaterial) material.variants.forEach { variant ->
             variant.id?.let { id -> BulkStock.update({ BulkStock.variantId eq id }) { it.fillStock(variant) } }
@@ -320,21 +342,22 @@ class MaterialService(private val db: Db) {
 
     /** Creates the listed variants without an id. */
     private fun insertVariants(materialId: EntityID<Uuid>, material: NewMaterial) {
-        fun insertVariant(name: String?) = MaterialVariants.insertAndGetId {
+        fun insertVariant(name: String?, weightGrams: Int?) = MaterialVariants.insertAndGetId {
             it[MaterialVariants.materialId] = materialId
             it[MaterialVariants.trackingType] = material.trackingType
             it[MaterialVariants.name] = name
+            it[MaterialVariants.weightGrams] = weightGrams
         }
         when (material) {
             is NewBulkMaterial -> material.variants.filter { it.id == null }.forEach { variant ->
-                val variantId = insertVariant(variant.name)
+                val variantId = insertVariant(variant.name, variant.weightGrams)
                 BulkStock.insert {
                     it[BulkStock.variantId] = variantId
                     it.fillStock(variant)
                 }
             }
 
-            is NewIndividualMaterial -> material.variants.filter { it.id == null }.forEach { insertVariant(it.name) }
+            is NewIndividualMaterial -> material.variants.filter { it.id == null }.forEach { insertVariant(it.name, it.weightGrams) }
         }
     }
 
@@ -362,6 +385,7 @@ class MaterialService(private val db: Db) {
                         BulkVariant(
                             id = variantId,
                             name = variant[MaterialVariants.name],
+                            weightGrams = variant[MaterialVariants.weightGrams],
                             availableCount = variant[BulkStock.quantityAvailable],
                             damagedCount = variant[BulkStock.quantityDamaged],
                             loanedCount = loaned[variantId] ?: 0,
@@ -389,6 +413,7 @@ class MaterialService(private val db: Db) {
                         IndividualVariant(
                             id = variantId,
                             name = variant[MaterialVariants.name],
+                            weightGrams = variant[MaterialVariants.weightGrams],
                             availableCount = counts.available,
                             damagedCount = counts.damaged,
                             loanedCount = loaned[variantId] ?: 0
@@ -436,11 +461,10 @@ class MaterialService(private val db: Db) {
             is NewIndividualMaterial -> MaterialTrackingType.INDIVIDUAL
         }
 
-    /** The listed variants as id (null for new ones) and name. */
-    private val NewMaterial.listedVariants: List<Pair<Uuid?, String?>>
+    private val NewMaterial.listedVariants: List<ListedVariant>
         get() = when (this) {
-            is NewBulkMaterial -> variants.map { it.id to it.name }
-            is NewIndividualMaterial -> variants.map { it.id to it.name }
+            is NewBulkMaterial -> variants.map { ListedVariant(it.id, it.name, it.weightGrams) }
+            is NewIndividualMaterial -> variants.map { ListedVariant(it.id, it.name, it.weightGrams) }
         }
 
     private fun UpdateBuilder<*>.fillMaterial(material: NewMaterial) {

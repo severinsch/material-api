@@ -6336,6 +6336,12 @@
                             "null"
                         ]
                     },
+                    "weightGrams": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
                     "availableCount": {
                         "type": "integer"
                     },
@@ -6435,6 +6441,12 @@
                     "name": {
                         "type": [
                             "string",
+                            "null"
+                        ]
+                    },
+                    "weightGrams": {
+                        "type": [
+                            "integer",
                             "null"
                         ]
                     },
@@ -6550,6 +6562,12 @@
                             "null"
                         ]
                     },
+                    "weightGrams": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
                     "availableCount": {
                         "type": "integer"
                     },
@@ -6636,6 +6654,12 @@
                     "name": {
                         "type": [
                             "string",
+                            "null"
+                        ]
+                    },
+                    "weightGrams": {
+                        "type": [
+                            "integer",
                             "null"
                         ]
                     }
@@ -7262,6 +7286,18 @@
                             "null"
                         ]
                     },
+                    "sleepingPlaces": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "sleepingPlacesTight": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
                     "groups": {
                         "type": "array",
                         "items": {
@@ -7356,6 +7392,18 @@
                     "description": {
                         "type": [
                             "string",
+                            "null"
+                        ]
+                    },
+                    "sleepingPlaces": {
+                        "type": [
+                            "integer",
+                            "null"
+                        ]
+                    },
+                    "sleepingPlacesTight": {
+                        "type": [
+                            "integer",
                             "null"
                         ]
                     },

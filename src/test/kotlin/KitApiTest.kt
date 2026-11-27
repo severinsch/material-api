@@ -181,4 +181,31 @@ class KitApiTest {
     }
 
     private fun units(requiredUnits: Int) = listOf(NewKitGroupAmount(requiredUnits = requiredUnits))
+
+    @Test
+    fun `kits have optional sleeping places, normal and tight`() = apiTest {
+        val group = NewKitGroup(amounts = units(4), options = listOf(NewKitGroupOption(createIndividual().id)))
+        val kohte: Kit = post("kits") { setBody(NewKit("Kohte", sleepingPlaces = 4, sleepingPlacesTight = 5, groups = listOf(group))) }
+            .expect(HttpStatusCode.Created)
+        assertEquals(4 to 5, kohte.sleepingPlaces to kohte.sleepingPlacesTight)
+
+        val kitchen: Kit = put("kits/${kohte.id}") { setBody(NewKit("Küchenkohte", groups = listOf(group))) }
+            .expect(HttpStatusCode.OK)
+        assertEquals(null to null, kitchen.sleepingPlaces to kitchen.sleepingPlacesTight)
+    }
+
+    @Test
+    fun `invalid sleeping places are rejected`() = apiTest {
+        val options = """[{"materialId": "${createIndividual().id}"}]"""
+        suspend fun messageFor(places: String) = post("kits") {
+            setBody("""{"name": "Kohte", $places, "groups": [{"amounts": [{"requiredUnits": 4}], "options": $options}]}""")
+        }.expectError(HttpStatusCode.BadRequest)
+
+        assertEquals("Die Zahl der Schlafplätze muss zwischen 1 und 1000 liegen.", messageFor(""""sleepingPlaces": 0"""))
+        assertEquals("Für „eng“ braucht das Set auch normale Schlafplätze.", messageFor(""""sleepingPlacesTight": 5"""))
+        assertEquals(
+            "Eng passen mindestens so viele hinein wie normal.",
+            messageFor(""""sleepingPlaces": 4, "sleepingPlacesTight": 3""")
+        )
+    }
 }

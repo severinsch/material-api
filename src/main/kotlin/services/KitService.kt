@@ -14,6 +14,7 @@ import database.Kits
 import database.Materials
 import org.jetbrains.exposed.v1.core.*
 import org.jetbrains.exposed.v1.core.dao.id.EntityID
+import org.jetbrains.exposed.v1.core.statements.UpdateBuilder
 import org.jetbrains.exposed.v1.jdbc.*
 import kotlin.uuid.Uuid
 
@@ -26,8 +27,7 @@ class KitService(private val db: Db) {
     suspend fun create(tenant: TenantId, kit: NewKit): Kit = db.tenantQuery(tenant) {
         requireOptionMaterials(kit)
         val id = Kits.insertAndGetId {
-            it[name] = kit.name
-            it[description] = kit.description
+            it.fillKit(kit)
         }
         insertGroups(id, kit)
         find(id.value)
@@ -37,8 +37,7 @@ class KitService(private val db: Db) {
     suspend fun update(tenant: TenantId, id: Uuid, kit: NewKit): Kit = db.tenantQuery(tenant) {
         requireOptionMaterials(kit)
         val updated = Kits.update({ Kits.id eq id }) {
-            it[name] = kit.name
-            it[description] = kit.description
+            it.fillKit(kit)
         }
         if (updated == 0) notFound("Dieses Set")
         KitGroups.deleteWhere { kitId eq id }
@@ -81,6 +80,13 @@ class KitService(private val db: Db) {
             this[KitGroupOptions.unitValue] = option.unitValue
             this[KitGroupOptions.priority] = option.priority
         }
+    }
+
+    private fun UpdateBuilder<*>.fillKit(kit: NewKit) {
+        this[Kits.name] = kit.name
+        this[Kits.description] = kit.description
+        this[Kits.sleepingPlaces] = kit.sleepingPlaces
+        this[Kits.sleepingPlacesTight] = kit.sleepingPlacesTight
     }
 
     private fun find(id: Uuid): Kit = findWhere { Kits.id eq id }.singleOrNull() ?: notFound("Dieses Set")
@@ -127,6 +133,8 @@ class KitService(private val db: Db) {
                 id = it[Kits.id].value,
                 name = it[Kits.name],
                 description = it[Kits.description],
+                sleepingPlaces = it[Kits.sleepingPlaces],
+                sleepingPlacesTight = it[Kits.sleepingPlacesTight],
                 groups = groupsByKit[it[Kits.id].value].orEmpty()
             )
         }

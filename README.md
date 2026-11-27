@@ -94,7 +94,8 @@ optional purchase history.
 Every material has one or more **variants**, which hold what differs between otherwise equal materials: ropes of
 10, 15 and 20 m are the material "Seil" with three variants, Kohtenplanen with and without Latz one material with two.
 The material keeps what all variants share (name, category, description, tracking type); stock, location of bulk
-stock, items, purchases and loans belong to a variant, and the material's counts are sums. Most materials have a
+stock, items, purchases, loans and the optional weight of one piece (`weightGrams`, in grams, 1 g to 1000 kg) belong
+to a variant, and the material's counts are sums. Most materials have a
 single, unnamed variant, which clients don't show. With several variants, each needs a name, unique within the
 material; variants are sorted by name, numbers by value. All variants of a material share its tracking type.
 Identifiers of items are unique per variant (K01… for the plain Kohtenplanen, K45 01… for those with Latz), and an
@@ -140,6 +141,10 @@ number of units, filled by one or more interchangeable materials.
   variant with the same unit value, so variants that count differently (Kanister 10 L and 20 L in a "Wasser" group)
   are listed individually. Within a group, a material appears either once as "any variant" or with distinct
   variants.
+* A tent kit has sleeping places (`sleepingPlaces`, 1–1000), and optionally a number for tight use that is at least
+  as large (`sleepingPlacesTight`, e.g. Wölflinge); kits without them aren't tents. They don't depend on the chosen
+  amounts. The packing list (a client feature) sums them for its tents, except those marked there as not for sleeping
+  (a Jurte as kitchen), and sums the weights of the needed pieces (materials without a weight count as 0).
 
 ### Quick entry
 

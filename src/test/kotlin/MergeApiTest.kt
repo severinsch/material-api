@@ -37,8 +37,8 @@ class MergeApiTest {
         assertEquals("Hanf", merged.description)
         assertEquals(
             listOf(
-                BulkVariant(target.variantId, "10 m", 6, 0, 0, keller, "Kiste"),
-                BulkVariant(source.variantId, "15 m", 6, 0, 3, null, null)
+                BulkVariant(target.variantId, "10 m", null, 6, 0, 0, keller, "Kiste"),
+                BulkVariant(source.variantId, "15 m", null, 6, 0, 3, null, null)
             ),
             merged.variants
         )
@@ -77,9 +77,9 @@ class MergeApiTest {
 
         assertEquals(
             listOf(
-                IndividualVariant(latz.id, "45 cm Latz", 1, 0, 0),
-                IndividualVariant(alt.variantId, "alt", 1, 1, 1),
-                IndividualVariant(ohne.id, "ohne Latz", 1, 0, 0)
+                IndividualVariant(latz.id, "45 cm Latz", null, 1, 0, 0),
+                IndividualVariant(alt.variantId, "alt", null, 1, 1, 1),
+                IndividualVariant(ohne.id, "ohne Latz", null, 1, 0, 0)
             ),
             merged.variants
         )
@@ -246,5 +246,15 @@ class MergeApiTest {
     private suspend fun HttpClient.createKit(name: String, vararg groups: List<NewKitGroupOption>): Kit {
         val newGroups = groups.map { NewKitGroup(amounts = listOf(NewKitGroupAmount(requiredUnits = 1)), options = it) }
         return post("kits") { setBody(NewKit(name, groups = newGroups)) }.expect(HttpStatusCode.Created)
+    }
+
+    @Test
+    fun `variants keep their weights when merged`() = apiTest {
+        val target = createBulk("Seil", NewBulkVariant(name = "10 m", weightGrams = 800, availableCount = 1))
+        val source = createBulk("Seil 20 m", NewBulkVariant(name = "20 m", availableCount = 1))
+
+        val merged = post("materials/merge") { setBody(merge(listOf(target, source), "Seil")) }
+            .expect<Material>(HttpStatusCode.OK) as BulkMaterial
+        assertEquals(listOf("10 m" to 800, "20 m" to null), merged.variants.map { it.name to it.weightGrams })
     }
 }

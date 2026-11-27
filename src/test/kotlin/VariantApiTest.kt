@@ -368,4 +368,69 @@ class VariantApiTest {
 
     /** Its variants are sorted as "45 cm Latz", "ohne Latz". */
     private suspend fun HttpClient.createKohtenplane() = createIndividual("Kohtenplane", "ohne Latz", "45 cm Latz")
+
+    @Test
+    fun `each variant has its own optional weight`() = apiTest {
+        val seil = createBulk(
+            "Seil",
+            NewBulkVariant(name = "10 m", weightGrams = 800, availableCount = 1),
+            NewBulkVariant(name = "20 m", availableCount = 1)
+        )
+        assertEquals(listOf(800, null), seil.variants.map { it.weightGrams })
+
+        val (ten, twenty) = seil.variants
+        val update = NewBulkMaterial(
+            "Seil",
+            variants = listOf(
+                NewBulkVariant(ten.id, "10 m", availableCount = 1),
+                NewBulkVariant(twenty.id, "20 m", weightGrams = 1600, availableCount = 1)
+            )
+        )
+        val updated = put("materials/${seil.id}") { setBody<NewMaterial>(update) }
+            .expect<Material>(HttpStatusCode.OK) as BulkMaterial
+        assertEquals(listOf(null, 1600), updated.variants.map { it.weightGrams })
+
+        val plane = post("materials") {
+            setBody<NewMaterial>(NewIndividualMaterial("Kohtenplane", variants = listOf(NewIndividualVariant(weightGrams = 2218))))
+        }.expect<Material>(HttpStatusCode.Created) as IndividualMaterial
+        assertEquals(2218, plane.variants.single().weightGrams)
+        val heavier = NewIndividualMaterial("Kohtenplane", variants = listOf(NewIndividualVariant(plane.variantId, weightGrams = 2300)))
+        val changed = put("materials/${plane.id}") { setBody<NewMaterial>(heavier) }
+            .expect<Material>(HttpStatusCode.OK) as IndividualMaterial
+        assertEquals(2300, changed.variants.single().weightGrams)
+    }
+
+    @Test
+    fun `names and weights change together, also when names are swapped`() = apiTest {
+        val seil = createBulk(
+            "Seil",
+            NewBulkVariant(name = "10 m", weightGrams = 800, availableCount = 1),
+            NewBulkVariant(name = "20 m", weightGrams = 1600, availableCount = 1)
+        )
+        val (ten, twenty) = seil.variants
+        val swapped = NewBulkMaterial(
+            "Seil",
+            variants = listOf(
+                NewBulkVariant(ten.id, "20 m", weightGrams = 1650, availableCount = 1),
+                NewBulkVariant(twenty.id, "10 m", weightGrams = 1600, availableCount = 1)
+            )
+        )
+        val updated = put("materials/${seil.id}") { setBody<NewMaterial>(swapped) }
+            .expect<Material>(HttpStatusCode.OK) as BulkMaterial
+        assertEquals(
+            listOf(Triple(twenty.id, "10 m", 1600), Triple(ten.id, "20 m", 1650)),
+            updated.variants.map { Triple(it.id, it.name, it.weightGrams) }
+        )
+    }
+
+    @Test
+    fun `weights must be between 1 g and 1000 kg`() = apiTest {
+        for ((type, weight) in listOf("BULK" to 0, "INDIVIDUAL" to 1_000_001)) {
+            val variant = if (type == "BULK") """{"availableCount": 1, "weightGrams": $weight}""" else """{"weightGrams": $weight}"""
+            val message = post("materials") {
+                setBody("""{"trackingType": "$type", "name": "Seil", "variants": [$variant]}""")
+            }.expectError(HttpStatusCode.BadRequest)
+            assertEquals("Das Gewicht muss zwischen 1 g und 1000 kg liegen.", message)
+        }
+    }
 }

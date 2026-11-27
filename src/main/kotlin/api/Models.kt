@@ -120,11 +120,12 @@ data class IndividualMaterial(
 // least one; a material with a single variant usually leaves it unnamed (name null), and clients don't show variants
 // for it. The counts mean the same as those of the material. Plain classes, so the variant lists are concretely typed.
 
-/** A variant of a bulk material with its own stock and location. */
+/** A variant of a bulk material with its own stock and location. [weightGrams] is the weight of one piece, if known. */
 @Serializable
 data class BulkVariant(
     val id: Uuid,
     val name: String?,
+    val weightGrams: Int?,
     val availableCount: Int,
     val damagedCount: Int,
     val loanedCount: Int,
@@ -132,11 +133,12 @@ data class BulkVariant(
     val locationDetail: String?
 )
 
-/** A variant of an individual material; its items reference it. */
+/** A variant of an individual material; its items reference it. [weightGrams] is the weight of one item, if known. */
 @Serializable
 data class IndividualVariant(
     val id: Uuid,
     val name: String?,
+    val weightGrams: Int?,
     val availableCount: Int,
     val damagedCount: Int,
     val loanedCount: Int
@@ -194,6 +196,8 @@ data class NewIndividualMaterial(
 data class NewBulkVariant(
     val id: Uuid? = null,
     val name: TrimmedString? = null,
+    /** The weight of one piece in grams; null if unknown. */
+    val weightGrams: Int? = null,
     val availableCount: Int,
     val damagedCount: Int = 0,
     val storageLocationId: Uuid? = null,
@@ -205,6 +209,7 @@ data class NewBulkVariant(
     val expectedAvailableCount: Int? = null
 ) {
     init {
+        requireWeight(weightGrams)
         requireNonNegative(availableCount, "Der verfügbare Bestand")
         requireNonNegative(damagedCount, "Der beschädigte Bestand")
         requireMaxLength(locationDetail, "Der Platz im Lagerort", 255)
@@ -215,8 +220,14 @@ data class NewBulkVariant(
 @Serializable
 data class NewIndividualVariant(
     val id: Uuid? = null,
-    val name: TrimmedString? = null
-)
+    val name: TrimmedString? = null,
+    /** The weight of one item in grams; null if unknown. */
+    val weightGrams: Int? = null
+) {
+    init {
+        requireWeight(weightGrams)
+    }
+}
 
 /**
  * Merges materials of the same type into one, e.g. "Seil 10 m", "Seil 15 m" and "Seil 20 m" into "Seil" with three
@@ -458,6 +469,10 @@ data class Kit(
     val id: Uuid,
     val name: String,
     val description: String?,
+    /** For tents: how many people sleep in it; null for kits that aren't tents. */
+    val sleepingPlaces: Int?,
+    /** How many fit when it's tight (Wölflinge, stacked); null means the same as [sleepingPlaces]. */
+    val sleepingPlacesTight: Int?,
     /** In display order. */
     val groups: List<KitGroup>
 )
@@ -466,10 +481,18 @@ data class Kit(
 data class NewKit(
     val name: TrimmedString,
     val description: String? = null,
+    val sleepingPlaces: Int? = null,
+    val sleepingPlacesTight: Int? = null,
     val groups: List<NewKitGroup>
 ) {
     init {
         requireText(name, "Der Name", maxLength = 255)
+        sleepingPlaces?.let { requireRange(it, 1..MAX_SLEEPING_PLACES, "Die Zahl der Schlafplätze") }
+        sleepingPlacesTight?.let {
+            requireNotNull(sleepingPlaces) { "Für „eng“ braucht das Set auch normale Schlafplätze." }
+            require(it >= sleepingPlaces) { "Eng passen mindestens so viele hinein wie normal." }
+            requireRange(it, 1..MAX_SLEEPING_PLACES, "Die Zahl der Schlafplätze (eng)")
+        }
         require(groups.isNotEmpty()) { "Ein Set braucht mindestens ein Teil." }
         val names = groups.mapNotNull { it.name }
         require(names.size == names.toSet().size) { "Die Teile eines Sets brauchen unterschiedliche Namen." }
@@ -845,6 +868,8 @@ object TrimmingSerializer : KSerializer<String> {
 }
 
 private const val MAX_PRICE = 99_999_999.99 // DECIMAL(10, 2)
+private const val MAX_WEIGHT_GRAMS = 1_000_000 // 1000 kg, as in the database check
+private const val MAX_SLEEPING_PLACES = 1000
 
 // [field] is the subject of the message including its article, e.g. "Der Name".
 
@@ -858,6 +883,13 @@ internal fun requireMaxLength(value: String?, field: String, maxLength: Int) =
     require(value == null || value.length <= maxLength) { "$field darf höchstens $maxLength Zeichen lang sein." }
 
 private fun requireNonNegative(value: Int, field: String) = require(value >= 0) { "$field darf nicht negativ sein." }
+
+private fun requireRange(value: Int, range: IntRange, field: String) =
+    require(value in range) { "$field muss zwischen ${range.first} und ${range.last} liegen." }
+
+private fun requireWeight(grams: Int?) = require(grams == null || grams in 1..MAX_WEIGHT_GRAMS) {
+    "Das Gewicht muss zwischen 1 g und 1000 kg liegen."
+}
 
 private fun requirePositive(value: Int, field: String) = require(value > 0) { "$field muss mindestens 1 sein." }
 

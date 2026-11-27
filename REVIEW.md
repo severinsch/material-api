@@ -1351,3 +1351,38 @@ The owner chose everything except dropping the "Ausgeliehenes nicht als verfügb
   Owner decisions afterwards: a non-blocking hint for a count typed at the end ("Heringe 40" when Heringe exists:
   "Anzahl vorn: „40 Heringe“?" in the status line of the smart line; matching runs on the loaded data, no API
   calls while typing); location and place are not remembered across reloads.
+
+### 2026-11-27: Gewicht und Schlafplätze (T-22)
+
+- **Origin:** another Stamm's old spreadsheets ("Zeltberechnung", "Material_Zelttypen_Inventur"; outdated, nothing to
+  import, so T-14 was dropped). Only weight and sleeping places were taken; box packing with weight limits, a spare
+  amount per material, assigning groups to tents and sets of items are under "Decided against (2026-11-27)" in TODO.md.
+- **Built** per PLAN.md: V8 adds `material_variants.weight_grams` and `kits.sleeping_places`/`sleeping_places_tight`
+  with checks matching the API validation. Weight per variant in grams (entered in kg); `updateVariants` writes names
+  and weights only when they changed. Frontend: weight fields in the material dialog (single variant and variant
+  rows), "x kg pro Stück" or a weight column on the material page, two sleeping place fields in the kit form,
+  sleeping places on kit cards. Packing list: a bed badge per tent line for how many are for sleeping (stored as
+  `notSleeping` in the URL, so adding tents counts them as sleeping), a summary "65 Schlafplätze (eng 75) · 272 kg"
+  in the list, the print header and the copied text. Pieces of "any variant" count with the heaviest variant;
+  missing pieces count too; materials without a weight count as 0.
+- **Independent review of the plan** changed it before building: a sleeping *count* per line would drop added tents
+  (→ `notSleeping`), it was both in the combine key and summed (→ summed only), the heaviest-variant rule used the
+  stock-dependent `need.variantIds` (→ the material's variants), stepper plus toggle (→ one select), no weight on kit
+  cards (stock-dependent, looked complete), "Ohne Gewicht" only with a known weight, weight 0 rejected by the input.
+- **Verified:** backend 128 tests (6 new); frontend check, lint, 241 tests. Browser pass on desktop (packing list with
+  3 tents and a kitchen kit, sleeping select, + after "Keins", print header, material dialog single and with variants,
+  kit form validation via `required`/`min`, material page) and in DevTools phone mode (packing list, material dialog
+  bulk and individual with variants, kit form). Fixed there: the missing space in "Ohne Gewicht: A, B"; the single
+  bulk variant's fields didn't line up when "Bestand (einsatzbereit)" wraps.
+- **Independent review of the built feature:** no must-fix bugs. Taken: the "missing tight = normal" rule in one
+  helper (`kitSleepingPlaces`) instead of twice, a clearer kit form hint, the sleeping select after the amount and
+  alternative selects, "Ohne Gewicht" links underlined (touch), individual variant rows with a 5rem weight column
+  like bulk ones, no `inputmode` (like the price fields), plain `?? null` initial values, a test for renaming and
+  changing weights in one request, PLAN.md and README aligned with the build. Not taken: dropping the explicit
+  constraint names (repo convention), sleeping places shown as 0 when every tent is marked not for sleeping.
+- **Owner decision afterwards:** the "Ohne Gewicht: …" line in the packing list was removed. Most light materials
+  will never be weighed on purpose, so it would list many materials on every packing list; unknown weights now count
+  as 0 and the total is the weight of what is weighed. The sleeping select in a second row under every tent line was
+  too intrusive for how rarely it's needed; compared live (`ui-variants` switcher) with steppers opening from the
+  summary's sleeping places, the owner chose a small bed badge next to the quantity (just the icon while all tents
+  sleep, "🛏 2/3" otherwise) that opens a menu with the choices. Every line stays one line.

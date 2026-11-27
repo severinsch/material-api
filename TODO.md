@@ -285,10 +285,17 @@ CLAUDE.md). Deploying is manual: images are built and pushed, the owner rolls th
   shows when nothing is overdue. Both fixed 2026-11-10. The error page retrying by itself on 502/503: decided against
   by the owner.
 
+## Packing
+
+- [x] **T-22 Weight and sleeping places.** Built 2026-11-27 (PLAN.md, REVIEW.md). From another Stamm's old spreadsheets (2026-11-27): an optional weight per
+  variant, and sleeping places per kit (normal and tight). The packing list shows the total sleeping places and weight,
+  counting materials without a weight as 0. Plan in PLAN.md.
+
 ## Later
 
-- [ ] **T-14 Excel/CSV import.** A neighbouring Stamm keeps its inventory in an Excel file; the owner wants to get a
-  copy first, then design the import around a real file.
+- [x] **T-14 Excel/CSV import.** Dropped 2026-11-27: the neighbouring Stamm's Excel files arrived, but they are
+  outdated and no longer in use, so there is nothing to import. Their features were reviewed instead (T-22 and
+  "Decided against (2026-11-27)").
 - [ ] **T-15 Photos.** Mainly for kits (what a packed Jurte looks like), then materials and damage reports. Nice, not
   important. Needs storage, size limits, serving through the tenant-checked API, and backups (T-1).
 - [ ] **T-16 CI and versioned images.** Neither repo has CI. Not a priority while deploying is manual anyway. Would run
@@ -308,3 +315,15 @@ CLAUDE.md). Deploying is manual: images are built and pushed, the owner rolls th
   don't happen, and taking material inside the Stamm is informal. Checking material in after a camp is covered by
   T-7's routines instead.
 - **Public lending catalogue for other Stämme, loans across tenants, offline mode, notifications/iCal:** no need now.
+
+## Decided against (2026-11-27)
+
+From the review of another Stamm's old spreadsheets ("Zeltberechnung", "Material_Zelttypen_Inventur"); only weight and
+sleeping places were taken (T-22).
+
+- **Packing into boxes per camp** (which material goes into which Zarges/peg/pole box, weight per box with the empty
+  box, warnings above 30/40 kg, a 3500 kg vehicle limit, a print view per box): needs saved packing lists, decided
+  against on 2026-11-06.
+- **Spare amount per material ("Puffer") with a traffic light:** not needed.
+- **Assigning groups (Stufen, Leitende, Küche) to tents:** the total sleeping places answer the main question.
+- **Sets of items** (Kohte 3 = sheets K3/1–K3/4, counting complete sets): identifiers can already be written that way.

@@ -1,9 +1,9 @@
-# Plan: Schnellerfassung (T-3)
+# Plan: Gewicht und Schlafplätze (T-22)
 
-A fast way to enter the real inventory the first time, instead of creating materials one by one through the material
-dialog and then adding items on each material's page. The design was settled with the owner on 2026-11-22 using
-standalone mockups (`fe:src/routes/[tenant]/mockups/schnellerfassung`, removed when this is built); the decisions are
-in TODO.md under T-3. The previous plan (T-7 Aufgaben) is done; see git history.
+Two additions for packing, taken from another Stamm's old spreadsheets ("Zeltberechnung", "Material_Zelttypen_Inventur",
+reviewed 2026-11-27; their data isn't imported). The spreadsheet had a weight per material, the total weight of the
+selected tents, and sleeping places per tent type (normal and "wö/gestapelt"). Everything else in them was dropped
+(TODO.md, "Decided against (2026-11-27)"). The previous plan (T-3 Schnellerfassung) is done; see git history.
 
 Status: `[ ]` open, `[x]` done. `api:` = this repo, `fe:` = `~/projects/material-frontend`.
 
@@ -11,183 +11,161 @@ Status: `[ ]` open, `[x]` done. `api:` = this repo, `fe:` = `~/projects/material
 
 ## 1. Behaviour
 
-- **One entry = one row:** a name, a count, bulk ("Menge") or individual ("Einzeln"), the numbers of individual
-  items, a category. It is saved at once as a normal change of the inventory; there is no session, draft or apply
-  step, and no locking. Several people can enter at the same time, and normal edits stay possible.
-- **Where:** the storage location and the place within it (free text, `location_detail`) are set once at the top
-  (one collapsed line) and apply to every following entry until changed.
-- **New or existing:** if the name matches an existing material, the entry adds to it; otherwise it creates one.
-  - Bulk: the count is added to the stock ("Heringe 80 → 120").
-  - Individual: new items with the given identifiers.
-  - New material: bulk with that stock, or individual with those items; category from the entry.
-  - The material's kind and category win for existing materials (toggle and category locked in the UI).
-- **Numbers of individual items:** automatic (1, 2, 3 … or, for an existing material, after its highest number,
-  e.g. K09 after K08), or chosen: a list in the line, or the grid editor (tap free numbers, existing ones crossed
-  out, plus a field for other labels like "Rot").
-- **Desktop:** one smart input line (see §4.1), with a switch to plain fields that interpret nothing. Name
-  suggestions while typing ("plane" → Kohtenplane), the category field next to the save button, a fixed-height
-  status line ("Heringe: Bestand 80 → 120", "Neues Material „Gaskocher“", or what's wrong), Enter saves.
-- **Phone:** steps: Was? (name with suggestions) → Menge oder einzeln? (new materials only) → Wie viele? (with the
-  numbers, "andere Nummern" opens the grid) → Kategorie (new materials only) → Speichern. One fixed button at the
-  bottom (Weiter / Speichern).
-- **History:** one quiet line "Zuletzt: Gaskocher 1–5 · rückgängig" plus a collapsed "Verlauf (n)" with edit (opens
-  the normal material dialog) and undo per entry.
-- **Who:** editors (`EDIT`), like creating materials.
+- **Weight per variant**, optional: "Kohtenplane 2,218 kg", "Seil 10 m 0,8 kg", "Seil 20 m 1,6 kg". A material with
+  a single variant shows it as one field of the material ("Gewicht (kg)"); with several variants it is a column of the
+  variant list. Entered and shown in kg; empty means unknown.
+- **Sleeping places per kit**, optional: "Schlafplätze" (normal) and "Schlafplätze eng" (tight, e.g. Wölflinge or
+  stacked), each 1–1000. A kit without sleeping places isn't a tent (Kochkiste, Volleyballnetz) and adds none.
+- **Not every tent is a sleeping tent at every camp:** a Jurte can be the kitchen or the material tent. This is
+  decided per packing list line: each tent line (a kit with sleeping places) gets a small bed button next to its
+  quantity, just the icon while all its tents are for sleeping and "🛏 2/3" otherwise. It opens a menu "Alle zum
+  Schlafen" / "2 von 3 zum Schlafen" / … / "Keins zum Schlafen" (with one tent: "Zum Schlafen" / "Nicht zum
+  Schlafen"). Every line stays one line. Only tents for sleeping count towards the sleeping places; what is packed
+  doesn't change.
+- **Packing list:** a summary at the bottom of the "Ausgewählte Sets" card, below the lines whose sleeping use it
+  reflects, e.g. "65 Schlafplätze (eng 75) · 272 kg". The tight number is left out where it equals the normal one,
+  the sleeping places where they are 0, and the weight where no packed material has one. Materials without a weight
+  count as 0 kg and aren't listed. The same summary goes into the printed list's header and the copied text.
+- **Kit cards** show the sleeping places next to the description ("4 Schlafplätze (eng 5)"), no weight.
+- **Material page:** a quiet line "2,218 kg pro Stück" near the location for a single variant; a "Gewicht" column in
+  the variant table otherwise (from `sm` on; hidden on phones).
 
-## 2. Decisions made while planning (owner may veto in review)
+## 2. Decisions (owner answers 2026-11-27, review findings)
 
-1. **The history is local:** only this device's entries since the page was opened, kept in memory. No shared
-   "entered by everyone" list (the mockup's "Anna" rows), so no new table. What others enter shows up in
-   suggestions and counts after the next save or reload. Reason: the shared list needs a stored log of entries,
-   and with about one or two people entering at once its value is small.
-2. **The client decides new vs. existing, explicitly** (review #1): it matches the name case-insensitively
-   against the display names of the variants ("Heringe", "Seil 15 m") and shows the result; the request then
-   carries either the `variantId` to add to, or a name for a new material. The server matches nothing. If someone
-   else created the name meanwhile, the existing unique constraint answers 409 ("gibt es schon"), the client
-   reloads, the line now says "adds to", and the user saves again. No advisory lock, no second copy of the rule.
-3. **Names of materials with named variants** are matched by variant display name only ("Seil 15 m"); the bare
-   material name ("Seil") shows "Welche?" with the variants as suggestions, also when there is only one named
-   variant (review #6). No variant creation in quick entry.
-4. **Archived materials** aren't suggested or matched by the client; a name of one shows "ist archiviert" (names
-   are unique). The API doesn't refuse adding to an archived variant, like elsewhere.
-5. **Kind mismatch** for an existing variant is the existing `requireVariant` 400 ("… wird nicht einzeln
-   erfasst."); the client prevents it by locking the toggle.
-6. **Existing bulk stock** keeps its storage location and place; only if it has none yet, the current ones are set.
-   (Bulk stock has one location per variant, DB-3.) The status line doesn't mention it (owner: clutter). Undo
-   doesn't reset a location the entry filled in.
-7. **New items** get condition GOOD (the item dialog's default), status ACTIVE, and the current location and place.
-   Rule tasks of the material are created for them, as in `ItemService.createAll`.
-8. **The client sends explicit identifiers** for individual entries (it shows them anyway); the server only checks
-   them. If someone took one meanwhile, the usual "K09 gibt es schon." 409 comes back and the client reloads the
-   material's items, so the next suggestion is right.
-9. **Undo** reverses exactly one entry through a stateless endpoint, given what the save response returned: a
-   created material is deleted with its new items, added stock is subtracted, added items are deleted (with their
-   open rule tasks, like deleting an item). It is refused (409) if that's no longer possible: a created bulk
-   material's stock isn't exactly the entry's count any more (later entries added to it: "undo those first"); a
-   created material got other items, purchases, loans or kit uses; the stock would drop below what's lent out; an
-   item was lent out or has a damage report. No time limit. The server checks that the ids belong together
-   (review #3).
-10. **Limits:** count 1–9999 for bulk, at most 100 items per entry (`ItemService.MAX_BATCH`).
-11. **Entry point:** a "Schnellerfassung" button on the material list next to "Material anlegen" (editors), and in
-    the empty state of the list ("Noch keine Materialien. Mit der Schnellerfassung geht das Erfassen schneller.").
-12. **Desktop mode** (line or fields) is remembered per browser in localStorage.
-13. **Category** of the entry carries over from the last new material; it starts empty. Suggestions come from the
-    existing categories (`#lib/categories.ts`, the same as the material dialog), as a dropdown under the field on
-    desktop and as chips on the phone.
+1. **Weight belongs to the variant, not the material:** variants are exactly what differs (rope lengths, Kanister
+   10 L / 20 L), and most materials have one unnamed variant, so the UI still looks like a material field. Items of a
+   variant all weigh the same; no weight per item.
+2. **Stored as integer grams** (`weight_grams`, API `weightGrams`), no floats; the UI converts kg ↔ g (rounded to
+   whole grams). Allowed: 1 g to 1000 kg. Owner: kg or g entry are both fine; about 100 g precision is usually
+   enough, more doesn't hurt. Entry in kg, like the spreadsheet and how people say it ("2,2 kg").
+3. **Pieces taken from "any variant"** count with the heaviest of all the material's variants, since the packing list
+   doesn't decide which ones are taken (variants without a weight count as 0). This uses
+   the material's variant list, not `need.variantIds`: that list only holds variants that pieces were actually taken
+   from, so it is empty when the pieces are missing and would make the weight depend on stock. Owner: fine, the
+   differences (ropes) are negligible next to sheets, poles and pegs.
+4. **The weight counts all required pieces**, also those missing from the stock: it's the weight of the selection,
+   not of what's on the shelf. Owner: yes, keep it simple.
+5. **The total is the known part; unknown weights count as 0 and aren't listed.** Owner (2026-11-27, after the
+   build): most materials will stay unweighed on purpose because they are light, so an "Ohne Gewicht: …" line (first
+   built as a to-do list of what to weigh) would list many materials on every packing list. A Stamm that never
+   enters weights sees no weight at all.
+6. **Sleeping places don't depend on a kit's choices** ("Ausführungen"). A tent whose capacity changes with a choice
+   (Ovaljurte 1er/2er/4er) becomes separate kits. Owner: acceptable, the Ovaljurte is rarely a sleeping tent. The
+   tight number is optional, needs the normal one, and is at least as large; a missing tight number counts as the
+   normal one in the total.
+7. **Not shown** in the material list, the quick entry, loans or the inventory report. No weight on kit cards: it
+   would depend on stock and the "ausgeliehen" toggle and look complete when it isn't. No weight limits per box or
+   vehicle.
+8. **Sleeping use per line, stored as the number of tents *not* for sleeping** (`notSleeping`, default 0), rather
+   than a "Schlafzelt" flag on the kit (the same Jurte sleeps people at one camp and is the kitchen at the next) or a
+   sleeping count (raising the quantity with + or "Set hinzufügen" would then silently leave the new tent out). It
+   isn't part of the key that combines identical lines, since it doesn't change what is packed; combined lines add
+   their counts.
+9. **No mockups:** fields in existing dialogs, one control per tent line and one summary. Owner, after the build:
+   the first version, a select in a second row under every tent line, was too intrusive for how rarely it's needed.
+   Compared live with a `ui-variants` switcher against steppers that open from the summary's sleeping places; the
+   owner chose the bed badge.
 
 ## 3. API
 
-No schema change.
+### 3.1 Migration `V8__weights_and_sleeping_places.sql`
 
-### 3.1 `POST /tenants/{tenantId}/quick-entries`
+```sql
+ALTER TABLE material_variants ADD COLUMN weight_grams INTEGER
+    CONSTRAINT material_variants_weight_grams_check CHECK (weight_grams BETWEEN 1 AND 1000000);
 
-Request (`NewQuickEntry`):
-
-```
-variantId: Uuid?                    // add to this variant, or
-name: TrimmedString?                // create a material of this name (exactly one of the two)
-trackingType: BULK | INDIVIDUAL     // must match the variant's (requireVariant)
-count: Int?                         // BULK: 1–9999
-identifiers: List<TrimmedString>?   // INDIVIDUAL: 1–100, each max 100, no duplicates
-category: TrimmedString?            // only for a new material
-storageLocationId: Uuid?
-locationDetail: TrimmedString?      // max 255
+ALTER TABLE kits
+    ADD COLUMN sleeping_places       INTEGER CONSTRAINT kits_sleeping_places_check CHECK (sleeping_places BETWEEN 1 AND 1000),
+    ADD COLUMN sleeping_places_tight INTEGER,
+    ADD CONSTRAINT kits_sleeping_places_tight_check CHECK (
+        sleeping_places_tight IS NULL
+            OR (sleeping_places IS NOT NULL AND sleeping_places_tight BETWEEN sleeping_places AND 1000));
 ```
 
-Response (`QuickEntryResult`): `material: Material` (current state), `variantId`, `created: Boolean`,
-`count: Int`, `itemIds: List<Uuid>`. The client shows the history from it and sends parts of it back for undo.
+Adding columns doesn't fire the `updated_at` triggers. The checks are a backstop; the API validates first (400 with a
+German message), and an unmapped check violation is a generic 400 anyway (`ErrorHandling.kt`), so no
+`constraintMessages` entries.
 
-Service (`QuickEntryService`), in one transaction: validate the shape (400); `requireLocation`; then
+### 3.2 Models (`api/Models.kt`) and services
 
-- existing (`variantId`): `requireVariant(variantId, trackingType)`. Bulk: `UPDATE bulk_stock SET
-  quantity_available = quantity_available + :count` (atomic), location/place if empty. Individual: item creation
-  shared with `ItemService.createAll` (same checks, identifier clash 409, rule tasks).
-- new (`name`): insert the material with one unnamed variant and the category, then its stock or items. A taken
-  name is the existing `materials_name_key` 409.
+- `BulkVariant`, `IndividualVariant`: `weightGrams: Int?`.
+- `NewBulkVariant`, `NewIndividualVariant`: `weightGrams: Int? = null`, validated 1…1 000 000 ("Das Gewicht muss
+  zwischen 1 g und 1000 kg liegen."). The variant list is a complete replacement, so a client that leaves it out
+  clears it; the frontend always sends it.
+- `MaterialService`: read and write the column. On update, write a variant's weight only when it changed, like its
+  name (`updateVariants`), so saving the material doesn't bump every variant's `updated_at`. Merging moves variants
+  as they are, so weights come along. `QuickEntryService` creates variants without weight.
+- `Kit`: `sleepingPlaces: Int?`, `sleepingPlacesTight: Int?`. `NewKit`: the same, validated in `init`: each 1…1000,
+  tight only with normal ("Für „eng“ braucht das Set auch normale Schlafplätze."), tight ≥ normal ("Eng passen
+  mindestens so viele hinein wie normal.").
+- `KitService`: read and write both columns.
 
-### 3.2 `POST /tenants/{tenantId}/quick-entries/undo`
+### 3.3 Tests
 
-Request: `QuickEntryUndo { variantId, created, count, itemIds }` (from the result). The material is taken from
-the variant; every item must belong to that variant (else 400), at most 100. Route needs `EDIT`.
-
-- `created` and BULK: refuse unless the stock is exactly `count` (later entries added to it); delete the material
-  (a history foreign key → 409 as in the normal delete).
-- `created` and INDIVIDUAL: refuse if the material has items other than `itemIds`; delete those items (open rule
-  tasks with them), then the material.
-- existing BULK: lock the stock; refuse if `available − count` < lent out; subtract.
-- existing INDIVIDUAL: refuse if an item is on loan or has history; delete them as `ItemService.delete` does.
-- Unknown variant → 404 with the usual "gibt es nicht mehr" message.
-
-### 3.3 Tests (`QuickEntryTest`)
-
-New bulk; new individual; existing bulk adds (two adds sum up); existing individual adds items and creates rule
-tasks; taken name → 409; kind mismatch → 400; identifier clash → 409; location of existing stock set only when
-empty; undo for each case and its refusals (later additions, lent out, items of another variant); viewer → 403;
-another tenant's ids → not found. OpenAPI regenerated (`UPDATE_OPENAPI=1 ./gradlew clean test`).
+- Material: create and update with weights for single and several variants, clearing a weight, out-of-range → 400,
+  merge keeps the weights. Fix the positional `BulkVariant`/`IndividualVariant` constructions in `MergeApiTest.kt`.
+- Kit: round trip of both numbers, tight without normal → 400, tight < normal → 400, 0 → 400.
+- OpenAPI regenerated (`UPDATE_OPENAPI=1 ./gradlew clean test`).
 
 ## 4. Frontend
 
-### 4.1 `fe:src/lib/quick-entry.ts` (+ tests)
+### 4.1 `fe:src/lib/format.ts` (+ tests), next to `formatPrice`
 
-Pure functions, ported from the mockup (`mock.svelte.ts`) with unit tests for every rule:
+- `formatKg(grams, { total })`: German number format. Pieces with up to 3 decimals ("2,218 kg", "26,5 kg"); totals
+  in whole kg from 10 kg on ("272 kg"), with one decimal below ("7,4 kg").
+- `kgToGrams(kg: number | null)`: `Math.round(kg * 1000)`, null → null; `gramsToKg` for the form's initial value.
 
-- `parseLine(line)`, reading from the outside in:
-  1. A number at the start followed by a space is the count (`40 Heringe`, `40x`, `40 Stk.`).
-  2. `einzeln` / `nummeriert` as the last word: individual.
-  3. Before that, a list of labels if marked as one: it starts with `#` or `Nr.` (`#7`, `#1-5, 7-9`,
-     `#1-10, Rot`), or it is a range of labels with letters (`K13-K15`, `K13-15`). Plain numbers at the end stay
-     in the name, so decimals and sizes are safe (`Spanngurt 2,5`, `Isomatte 180-200`, `Seil 15 m`; review #5).
-     An unreadable marked list (`#K12-K10`) is an error, not part of the name.
-  4. Or `ab K01`: individual, numbered from there.
-  5. The rest is the name; no count means 1. Count and list disagreeing is an error.
-  Returns the name's position in the line, so a suggestion replaces only the name.
-- `parseList`, `compactList` (a run continues while counting up gives the next label: "1–12", "K08–K12").
-- `matchMaterial(materials, name)` → existing variant, new, "which variant?", archived, or ambiguous (decisions
-  2–4), `similarMaterials(materials, name)` (variant display names containing the text, from two letters,
-  archived excluded).
-- `autoIdentifiers(existingIdentifiers, start, count)` using `nextIdentifier` / `numberedIdentifiers`.
+### 4.2 `fe:src/lib/kits/packing.ts` (+ tests)
 
-### 4.2 Page `fe:src/routes/[tenant]/materials/quick/` ("Schnellerfassung")
+- `weightOf(needs, weights, variantIds)` (weights by variant id, variant ids by material id): grams. Per need: its
+  variant's weight, or for "any variant" the heaviest of the material's variants, times `need.required`; no weight
+  counts as 0.
+- `PackingLine` gets `notSleeping: number` (0 … quantity, default 0). `parseSelection` reads it from a fifth `*`
+  segment and caps it at the quantity; `serializeSelection` writes it only when > 0 (the doc comments describe the
+  segment). `combineLines` leaves it out of the key and adds it up. `setQuantity` caps it when lowering; `addCopy` and
+  `newLine` start at 0. Old URLs keep working.
+- `kitSleepingPlaces(kit)` (a missing tight number is the normal one) and `sleepingPlacesOf(lines)`: `{ normal,
+  tight }` of the tents for sleeping, `(quantity − notSleeping) ×` the kit's numbers.
+- `packingSummary(places, grams)`: "65 Schlafplätze (eng 75) · 272 kg", shared by the page, the print header and the
+  copied text.
 
-- `+page.ts`: materials, items, storage locations (existing API calls). The entry button is only shown to editors;
-  viewers who open the URL get the API's 403 on saving.
-- `+page.svelte`: title, `QuickHere`, then desktop (`QuickLine` / `QuickFields` with the mode switch) or phone
-  (`QuickSteps`) by `MediaQuery('(width >= 48rem)')`, then `QuickHistory`. After a save, the material and items
-  are updated from the response; after a 409, materials and items are reloaded.
+### 4.3 Components and pages
 
-### 4.3 Components `fe:src/lib/components/quick-entry/`
+- `MaterialDialog.svelte`, field `<Input type="number" min={0.001} max={1000} step={0.001}>` labelled "Gewicht (kg)"
+  (the decimal comma works like in the price fields, the page is `lang="de"`):
+  - single bulk variant: the stock grid becomes `grid-cols-2 sm:grid-cols-3` (Bestand, Beschädigt, Gewicht; on
+    phones the weight wraps to a half-width second row);
+  - single individual variant: one half-width field;
+  - variant rows from `sm`: one more column, `[1fr_5rem_5rem_5rem_2rem]` for bulk (header row included) and
+    `[1fr_5rem_2rem]` for individual (rows from `sm`, cards with labels on phones); check that the dialog is still wide enough;
+  - variant cards (phones, location per variant): the weight in the card's grid next to the location fields.
+- `KitForm.svelte`: two number fields side by side under the description, "Schlafplätze" and "Schlafplätze eng",
+  with the hint "Nur für Zelte; leer lassen, wenn das Set kein Zelt ist. Eng: z. B. für Wölflinge oder dicht belegt
+  (leer = wie normal)." The browser checks the rules with `required` and `min`.
+- `fe:src/lib/components/SleepingBadge.svelte`: the bed badge with its menu (DropdownMenu radio items, like the
+  theme toggle).
+- `kits/+page.svelte`: the badge in each tent line next to the quantity; the summary at the bottom of "Ausgewählte Sets"; the summary in the print header and
+  `listText()`; sleeping places on the kit cards.
+- `materials/[id]/+page.svelte`: the weight line or table column (see §1).
+- Fixtures with the generated types gain the new fields (`packing.test.ts`, `allocate.test.ts`,
+  `quick-entry.test.ts`, `report.test.ts`, and whatever else `npm run check` finds).
 
-Ported from the mockup, cleaned up:
+## 5. Review (2026-11-27)
 
-- `QuickHere`: the collapsed location line (location select, place input).
-- `QuickLine`: the smart line, the fixed chip row (count, name, `KindToggle`, `NumbersButton`), the category field
-  next to Speichern, the info popover with the syntax, `NameSuggestions`, `QuickStatus`. Alt+E toggles the kind.
-  Numbers chosen in the grid are written back into the line, which stays the single source.
-- `QuickFields`: plain fields (name with suggestions, count, kind, numbers, category, Speichern) in one grid row,
-  hidden slots keep their space.
-- `QuickSteps`: the phone steps.
-- `KindToggle`, `NumberGrid` (grid + other labels), `NumbersButton` (chip + popover with the grid),
-  `NameSuggestions` (dropdown, ↓/↑, Enter/Tab picks, Escape closes), `CategoryField` (input + suggestions),
-  `QuickStatus` (one line), `QuickHistory` (last entry + collapsed list, edit opens `MaterialDialog`, undo).
-- Keys: Enter saves; it picks a suggestion only when one was highlighted with ↓/↑. No Alt+E (a browser shortcut;
-  the toggle and "einzeln" cover it).
-- The history line shows the response ("Heringe +40 → 120"), not the prediction. Auto-numbering uses the items
-  of the matched variant.
-- The entry button and empty state on `fe:src/routes/[tenant]/+page.svelte`.
-- Remove `fe:src/routes/[tenant]/mockups/`.
-
-## 5. Review (2026-11-22)
-
-An independent review found: server-side name matching duplicated the client's and needed a lock (→ decision 2:
-the client sends the variant id); undo of a created bulk material would swallow later additions (→ refused);
-undo ids weren't cross-checked (→ checked); a material with one named variant was unreachable by its bare name
-(→ "Welche?"); commas and ranges clash with decimals and sizes (→ plain numbers need `#`); Alt+E is a browser
-shortcut (→ dropped). Not taken: showing "bleibt in Regal A" in the status line (the owner called that clutter).
+An independent review found: a sleeping *count* per line broke when the quantity is raised (+, "Set hinzufügen") or a
+line is copied (→ store `notSleeping`); the plan put it in the combine key and also summed it (→ not in the key);
+the heaviest-variant rule used `need.variantIds`, which is empty for missing pieces (→ the material's variants);
+stepper plus toggle were two controls for one idea (→ one select); "Ohne Gewicht" would list everything for a Stamm
+without weights (→ only with a known weight, by need name, linked); the kit-card weight depended on stock and hid
+unknown weights (→ dropped); a fifth count tile on the material page (→ a quiet line); `min="0"` let 0 through
+(→ `min={0.001}`); the dialog layout, `MergeApiTest` and the frontend fixtures were unspecified; the DB check let
+"tight without normal" through; every save would bump all variants' `updated_at`.
 
 ## 6. Steps
 
-- [x] api: `QuickEntryService`, models, routes, item creation shared with `ItemService`; tests; OpenAPI.
-- [x] fe: `npm run api:generate`; `quick-entry.ts` with tests.
-- [x] fe: components and page; entry button; remove the mockup.
+- [x] api: migration, models, services, tests; OpenAPI.
+- [x] fe: `npm run api:generate`; weight and packing helpers with tests; fixtures (none needed: the generated types
+  make the new fields optional).
+- [x] fe: material dialog, kit form, kits page (sleeping badge, summary, print, copy, cards), material page.
 - [x] Browser pass (desktop and DevTools phone mode), `npm run check`, lint, tests.
-- [x] Docs: README ("Quick entry"), REVIEW.md progress log, TODO T-3.
+- [x] Docs: README (variants: weight; kits: sleeping places), REVIEW.md progress log, TODO T-22.
